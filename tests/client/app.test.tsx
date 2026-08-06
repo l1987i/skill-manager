@@ -388,7 +388,7 @@ describe('browser API', () => {
   const response = (body: unknown, ok = true, status = 200): Response =>
     ({ ok, status, json: async () => body }) as Response;
 
-  it('reads the bootstrap token and sends it only for rescan mutations', async () => {
+  it('reads the bootstrap token and sends it for every mutation', async () => {
     const bootstrap = document.createElement('script');
     bootstrap.id = 'skill-manager-bootstrap';
     bootstrap.type = 'application/json';
@@ -398,12 +398,18 @@ describe('browser API', () => {
     const fetchMock = vi
       .fn<typeof fetch>()
       .mockResolvedValueOnce(response(inventory))
-      .mockResolvedValueOnce(response({ inventory }));
+      .mockResolvedValueOnce(response({ inventory }))
+      .mockResolvedValue(response({}));
     vi.stubGlobal('fetch', fetchMock);
 
     const api = createBrowserApi(document);
     await api.getInventory();
     await api.rescan();
+    await api.updateSkill('pm/make', { favorite: true });
+    await api.createCategory('产品');
+    await api.renameCategory('category/1', '产品工作');
+    await api.reorderCategories(['category/2', 'category/1']);
+    await api.deleteCategory('category/1', { confirm: true });
 
     expect(fetchMock).toHaveBeenNthCalledWith(1, '/api/inventory', {
       headers: { Accept: 'application/json' },
@@ -417,6 +423,61 @@ describe('browser API', () => {
       },
       body: '{}',
     });
+    expect(fetchMock).toHaveBeenNthCalledWith(3, '/api/skills/pm%2Fmake', {
+      method: 'PATCH',
+      headers: {
+        Accept: 'application/json',
+        'Content-Type': 'application/json',
+        'x-skill-manager-token': 'secret-token',
+      },
+      body: JSON.stringify({ favorite: true }),
+    });
+    expect(fetchMock).toHaveBeenNthCalledWith(4, '/api/categories', {
+      method: 'POST',
+      headers: {
+        Accept: 'application/json',
+        'Content-Type': 'application/json',
+        'x-skill-manager-token': 'secret-token',
+      },
+      body: JSON.stringify({ name: '产品' }),
+    });
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      5,
+      '/api/categories/category%2F1',
+      {
+        method: 'PATCH',
+        headers: {
+          Accept: 'application/json',
+          'Content-Type': 'application/json',
+          'x-skill-manager-token': 'secret-token',
+        },
+        body: JSON.stringify({ name: '产品工作' }),
+      },
+    );
+    expect(fetchMock).toHaveBeenNthCalledWith(6, '/api/categories/order', {
+      method: 'PUT',
+      headers: {
+        Accept: 'application/json',
+        'Content-Type': 'application/json',
+        'x-skill-manager-token': 'secret-token',
+      },
+      body: JSON.stringify({
+        orderedCategoryIds: ['category/2', 'category/1'],
+      }),
+    });
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      7,
+      '/api/categories/category%2F1',
+      {
+        method: 'DELETE',
+        headers: {
+          Accept: 'application/json',
+          'Content-Type': 'application/json',
+          'x-skill-manager-token': 'secret-token',
+        },
+        body: JSON.stringify({ confirm: true }),
+      },
+    );
     expect(JSON.stringify(fetchMock.mock.calls)).not.toContain('localStorage');
   });
 

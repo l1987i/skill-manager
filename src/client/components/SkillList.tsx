@@ -5,6 +5,8 @@ import { skillHasWarning } from '../inventory.js';
 
 export interface SkillListProps {
   skills: readonly SkillRecord[];
+  selectedSkillId: string | null;
+  onSelect: (skillId: string) => void;
 }
 
 const SOURCE_LABELS = {
@@ -15,10 +17,25 @@ const SOURCE_LABELS = {
   custom: '自定义',
 } as const;
 
-export const SkillList = ({ skills }: SkillListProps) => (
-  <div className="skill-list" data-testid="inventory-results" role="list">
+export const SkillList = ({ skills, selectedSkillId, onSelect }: SkillListProps) => (
+  <div className="skill-list" data-testid="inventory-results" role="listbox" aria-label="技能">
     {skills.map((skill) => (
-      <article className="skill-row" key={skill.id} role="listitem">
+      <article
+        className={`skill-row${selectedSkillId === skill.id ? ' is-selected' : ''}`}
+        key={skill.id}
+        role="option"
+        aria-label={skill.title}
+        aria-selected={selectedSkillId === skill.id}
+        tabIndex={0}
+        data-skill-id={skill.id}
+        onClick={() => onSelect(skill.id)}
+        onKeyDown={(event) => {
+          if (event.key === 'Enter' || event.key === ' ') {
+            event.preventDefault();
+            onSelect(skill.id);
+          }
+        }}
+      >
         <div className="source-badges">
           {skill.sources.map((source) => (
             <span className={`source-badge source-${source.kind}`} key={`${source.kind}:${source.path}`}>

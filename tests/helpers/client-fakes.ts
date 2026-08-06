@@ -3,8 +3,14 @@ import { vi } from 'vitest';
 import type { SkillManagerApi } from '../../src/client/api.js';
 import type {
   Category,
+  CreateCategoryResponse,
+  DeleteCategoryResponse,
   InventoryResponse,
+  ReorderCategoriesResponse,
   SkillRecord,
+  UpdateCategoryResponse,
+  UpdateSkillStateRequest,
+  UpdateSkillStateResponse,
 } from '../../src/shared/types.js';
 
 export const makeClientSkill = (
@@ -98,15 +104,114 @@ export const makeClientInventory = (
   };
 };
 
-export const createFakeApi = (
-  inventory: InventoryResponse = makeClientInventory(),
-): SkillManagerApi & {
+export interface FakeSkillManagerApi extends SkillManagerApi {
   getInventory: ReturnType<typeof vi.fn<SkillManagerApi['getInventory']>>;
   rescan: ReturnType<typeof vi.fn<SkillManagerApi['rescan']>>;
-} => ({
-  getInventory: vi.fn(async () => inventory),
-  rescan: vi.fn(async () => inventory),
-});
+  updateSkill: ReturnType<typeof vi.fn<SkillManagerApi['updateSkill']>>;
+  createCategory: ReturnType<typeof vi.fn<SkillManagerApi['createCategory']>>;
+  renameCategory: ReturnType<typeof vi.fn<SkillManagerApi['renameCategory']>>;
+  reorderCategories: ReturnType<
+    typeof vi.fn<SkillManagerApi['reorderCategories']>
+  >;
+  deleteCategory: ReturnType<typeof vi.fn<SkillManagerApi['deleteCategory']>>;
+  inventory: () => InventoryResponse;
+}
+
+export const createFakeApi = (
+  inventory: InventoryResponse = makeClientInventory(),
+): FakeSkillManagerApi => {
+  let current = structuredClone(inventory);
+  let nextCategory = 1;
+  const replaceSkill = (nextSkill: SkillRecord): void => {
+    current = {
+      ...current,
+      skills: current.skills.map((skill) =>
+        skill.id === nextSkill.id ? nextSkill : skill,
+      ),
+      scan: {
+        ...current.scan,
+        skills: current.scan.skills.map((skill) =>
+          skill.id === nextSkill.id ? nextSkill : skill,
+        ),
+      },
+    };
+  };
+  const api: FakeSkillManagerApi = {
+    getInventory: vi.fn(async () => structuredClone(current)),
+    rescan: vi.fn(async () => structuredClone(current)),
+    updateSkill: vi.fn(
+      async (
+        id: string,
+        patch: UpdateSkillStateRequest,
+      ): Promise<UpdateSkillStateResponse> => {
+        const existing = current.skills.find((skill) => skill.id === id);
+        if (existing === undefined) throw new Error('Skill not found');
+        const skill = { ...existing, ...patch };
+        replaceSkill(skill);
+        return {
+          skill: structuredClone(skill),
+          userState: {
+            skillId: id,
+            favorite: skill.favorite,
+            categoryId: skill.categoryId,
+            note: skill.note,
+            updatedAt: current.updatedAt,
+            firstSeenAt: current.updatedAt,
+            lastSeenAt: current.updatedAt,
+            missingSince: null,
+          },
+        };
+      },
+    ),
+    createCategory: vi.fn(async (name: string): Promise<CreateCategoryResponse> => {
+      const category = makeClientCategory({
+        id: `category-${nextCategory++}`,
+        name: name.trim(),
+      });
+      current = { ...current, categories: [...current.categories, category] };
+      return { category: structuredClone(category) };
+    }),
+    renameCategory: vi.fn(
+      async (id: string, name: string): Promise<UpdateCategoryResponse> => {
+        const existing = current.categories.find((category) => category.id === id);
+        if (existing === undefined) throw new Error('Category not found');
+        const category = { ...existing, name: name.trim() };
+        current = {
+          ...current,
+          categories: current.categories.map((item) =>
+            item.id === id ? category : item,
+          ),
+        };
+        return { category: structuredClone(category) };
+      },
+    ),
+    reorderCategories: vi.fn(
+      async (orderedCategoryIds: string[]): Promise<ReorderCategoriesResponse> => {
+        const byId = new Map(current.categories.map((category) => [category.id, category]));
+        const categories = orderedCategoryIds.map((id) => byId.get(id)!);
+        current = { ...current, categories };
+        return { categories: structuredClone(categories) };
+      },
+    ),
+    deleteCategory: vi.fn(
+      async (id: string): Promise<DeleteCategoryResponse> => {
+        const updatedSkillIds = current.skills
+          .filter((skill) => skill.categoryId === id)
+          .map((skill) => skill.id);
+        current = {
+          ...current,
+          categories: current.categories.filter((category) => category.id !== id),
+        };
+        for (const skill of [...current.skills]) {
+          if (skill.categoryId === id) replaceSkill({ ...skill, categoryId: null });
+        }
+        return { deletedCategoryId: id, updatedSkillIds };
+      },
+    ),
+    inventory: () => structuredClone(current),
+  };
+  return api;
+};
 
 export const deferred = <T>(): {
   promise: Promise<T>;

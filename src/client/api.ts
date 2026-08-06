@@ -1,12 +1,31 @@
 import type {
+  CreateCategoryResponse,
+  DeleteCategoryResponse,
   InventoryResponse,
   MutationErrorResponse,
+  ReorderCategoriesResponse,
   RescanResponse,
+  UpdateCategoryResponse,
+  UpdateSkillStateRequest,
+  UpdateSkillStateResponse,
 } from '../shared/types.js';
 
 export interface SkillManagerApi {
   getInventory(): Promise<InventoryResponse>;
   rescan(): Promise<InventoryResponse>;
+  updateSkill(
+    id: string,
+    patch: UpdateSkillStateRequest,
+  ): Promise<UpdateSkillStateResponse>;
+  createCategory(name: string): Promise<CreateCategoryResponse>;
+  renameCategory(id: string, name: string): Promise<UpdateCategoryResponse>;
+  reorderCategories(
+    orderedCategoryIds: string[],
+  ): Promise<ReorderCategoriesResponse>;
+  deleteCategory(
+    id: string,
+    request: { confirm: true },
+  ): Promise<DeleteCategoryResponse>;
 }
 
 export class ApiError extends Error {
@@ -72,6 +91,22 @@ export const createBrowserApi = (
   documentRoot: Document = document,
 ): SkillManagerApi => {
   const token = readToken(documentRoot);
+  const mutate = async <T>(
+    path: string,
+    method: 'POST' | 'PATCH' | 'PUT' | 'DELETE',
+    body: unknown,
+  ): Promise<T> => {
+    const response = await fetch(path, {
+      method,
+      headers: {
+        Accept: 'application/json',
+        'Content-Type': 'application/json',
+        'x-skill-manager-token': token,
+      },
+      body: JSON.stringify(body),
+    });
+    return parseResponse<T>(response);
+  };
   return {
     async getInventory() {
       const response = await fetch('/api/inventory', {
@@ -80,16 +115,36 @@ export const createBrowserApi = (
       return parseResponse<InventoryResponse>(response);
     },
     async rescan() {
-      const response = await fetch('/api/scan', {
-        method: 'POST',
-        headers: {
-          Accept: 'application/json',
-          'Content-Type': 'application/json',
-          'x-skill-manager-token': token,
-        },
-        body: '{}',
+      return (await mutate<RescanResponse>('/api/scan', 'POST', {})).inventory;
+    },
+    async updateSkill(id, patch) {
+      return mutate<UpdateSkillStateResponse>(
+        `/api/skills/${encodeURIComponent(id)}`,
+        'PATCH',
+        patch,
+      );
+    },
+    async createCategory(name) {
+      return mutate<CreateCategoryResponse>('/api/categories', 'POST', { name });
+    },
+    async renameCategory(id, name) {
+      return mutate<UpdateCategoryResponse>(
+        `/api/categories/${encodeURIComponent(id)}`,
+        'PATCH',
+        { name },
+      );
+    },
+    async reorderCategories(orderedCategoryIds) {
+      return mutate<ReorderCategoriesResponse>('/api/categories/order', 'PUT', {
+        orderedCategoryIds,
       });
-      return (await parseResponse<RescanResponse>(response)).inventory;
+    },
+    async deleteCategory(id, request) {
+      return mutate<DeleteCategoryResponse>(
+        `/api/categories/${encodeURIComponent(id)}`,
+        'DELETE',
+        request,
+      );
     },
   };
 };

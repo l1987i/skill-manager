@@ -1,7 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { FolderCog } from 'lucide-react';
 
-import type { InventoryResponse } from '../shared/types.js';
+import type {
+  InventoryResponse,
+  UpdateSkillStateRequest,
+} from '../shared/types.js';
 import { ApiError, createBrowserApi, type SkillManagerApi } from './api.js';
+import { CategoryDialog } from './components/CategoryDialog.js';
+import { DetailPanel } from './components/DetailPanel.js';
 import { Sidebar } from './components/Sidebar.js';
 import { SkillGrid } from './components/SkillGrid.js';
 import { SkillList } from './components/SkillList.js';
@@ -35,9 +41,22 @@ export const App = ({ api }: AppProps) => {
   const [scanning, setScanning] = useState(false);
   const [scanError, setScanError] = useState('');
   const [scanMessage, setScanMessage] = useState('');
+  const [selectedSkillId, setSelectedSkillId] = useState<string | null>(null);
+  const [detailDirty, setDetailDirty] = useState(false);
+  const [detailError, setDetailError] = useState('');
+  const [favoritePendingId, setFavoritePendingId] = useState<string | null>(null);
+  const [savePendingId, setSavePendingId] = useState<string | null>(null);
+  const [categoryDialogOpen, setCategoryDialogOpen] = useState(false);
+  const [categoryBusy, setCategoryBusy] = useState(false);
+  const [categoryError, setCategoryError] = useState('');
   const apiGeneration = useRef(0);
   const activeScan = useRef<number | null>(null);
   const nextScanId = useRef(0);
+  const nextMutationId = useRef(0);
+  const activeFavorite = useRef<number | null>(null);
+  const activeSave = useRef<number | null>(null);
+  const activeCategoryMutation = useRef<number | null>(null);
+  const categoryOpener = useRef<HTMLButtonElement>(null);
 
   const acceptInventory = useCallback((next: InventoryResponse): void => {
     setInventory(next);
@@ -69,9 +88,20 @@ export const App = ({ api }: AppProps) => {
     const generation = apiGeneration.current + 1;
     apiGeneration.current = generation;
     activeScan.current = null;
+    activeFavorite.current = null;
+    activeSave.current = null;
+    activeCategoryMutation.current = null;
     setScanning(false);
     setScanError('');
     setScanMessage('');
+    setSelectedSkillId(null);
+    setDetailDirty(false);
+    setDetailError('');
+    setFavoritePendingId(null);
+    setSavePendingId(null);
+    setCategoryDialogOpen(false);
+    setCategoryBusy(false);
+    setCategoryError('');
     setLoadState('loading');
     void managerApi.getInventory().then(
       (next) => {
@@ -112,6 +142,276 @@ export const App = ({ api }: AppProps) => {
       }),
     [categoryNames, inventory, preferences, query],
   );
+  const selectedSkill =
+    inventory?.skills.find(({ id }) => id === selectedSkillId) ?? null;
+
+  const patchSkill = useCallback(
+    (skillId: string, patch: UpdateSkillStateRequest): void => {
+      setInventory((current) => {
+        if (current === null) return current;
+        const update = (skill: (typeof current.skills)[number]) =>
+          skill.id === skillId ? { ...skill, ...patch } : skill;
+        return {
+          ...current,
+          skills: current.skills.map(update),
+          scan: { ...current.scan, skills: current.scan.skills.map(update) },
+        };
+      });
+    },
+    [],
+  );
+
+  const focusSkill = (skillId: string): void => {
+    window.setTimeout(() => {
+      [
+        ...document.querySelectorAll<HTMLElement>('[data-skill-id]'),
+      ]
+        .find((element) => element.dataset.skillId === skillId)
+        ?.focus();
+    }, 0);
+  };
+
+  const closeDetail = (): void => {
+    if (
+      detailDirty &&
+      !window.confirm('未保存的更改将丢失，继续吗？')
+    ) {
+      return;
+    }
+    const previous = selectedSkillId;
+    setSelectedSkillId(null);
+    setDetailDirty(false);
+    setDetailError('');
+    if (previous !== null) focusSkill(previous);
+  };
+
+  const selectSkill = (skillId: string): void => {
+    if (
+      detailDirty &&
+      selectedSkillId !== skillId &&
+      !window.confirm('未保存的更改将丢失，继续吗？')
+    ) {
+      return;
+    }
+    setDetailError('');
+    setSelectedSkillId(skillId);
+  };
+
+  const toggleFavorite = async (): Promise<void> => {
+    if (selectedSkill === null || activeFavorite.current !== null) return;
+    const generation = apiGeneration.current;
+    const mutationId = nextMutationId.current + 1;
+    nextMutationId.current = mutationId;
+    activeFavorite.current = mutationId;
+    const skillId = selectedSkill.id;
+    const previous = selectedSkill.favorite;
+    const favorite = !previous;
+    setFavoritePendingId(skillId);
+    setDetailError('');
+    patchSkill(skillId, { favorite });
+    try {
+      const result = await managerApi.updateSkill(skillId, { favorite });
+      if (
+        apiGeneration.current !== generation ||
+        activeFavorite.current !== mutationId
+      ) {
+        return;
+      }
+      patchSkill(skillId, { favorite: result.skill.favorite });
+    } catch (error) {
+      if (
+        apiGeneration.current !== generation ||
+        activeFavorite.current !== mutationId
+      ) {
+        return;
+      }
+      patchSkill(skillId, { favorite: previous });
+      setDetailError(
+        `收藏保存失败：${
+          error instanceof ApiError ? error.message : '请稍后重试。'
+        }`,
+      );
+    } finally {
+      if (
+        apiGeneration.current === generation &&
+        activeFavorite.current === mutationId
+      ) {
+        activeFavorite.current = null;
+        setFavoritePendingId(null);
+      }
+    }
+  };
+
+  const saveSkill = async (
+    patch: UpdateSkillStateRequest,
+  ): Promise<boolean> => {
+    if (selectedSkill === null || activeSave.current !== null) return false;
+    const generation = apiGeneration.current;
+    const mutationId = nextMutationId.current + 1;
+    nextMutationId.current = mutationId;
+    activeSave.current = mutationId;
+    const skillId = selectedSkill.id;
+    setSavePendingId(skillId);
+    setDetailError('');
+    try {
+      const result = await managerApi.updateSkill(skillId, patch);
+      if (
+        apiGeneration.current !== generation ||
+        activeSave.current !== mutationId
+      ) {
+        return false;
+      }
+      patchSkill(skillId, {
+        categoryId: result.skill.categoryId,
+        note: result.skill.note,
+      });
+      return true;
+    } catch (error) {
+      if (
+        apiGeneration.current === generation &&
+        activeSave.current === mutationId
+      ) {
+        setDetailError(
+          `保存失败：${error instanceof ApiError ? error.message : '请稍后重试。'}`,
+        );
+      }
+      return false;
+    } finally {
+      if (
+        apiGeneration.current === generation &&
+        activeSave.current === mutationId
+      ) {
+        activeSave.current = null;
+        setSavePendingId(null);
+      }
+    }
+  };
+
+  const runCategoryMutation = async <T,>(
+    request: () => Promise<T>,
+    apply: (result: T) => void,
+  ): Promise<boolean> => {
+    if (activeCategoryMutation.current !== null) return false;
+    const generation = apiGeneration.current;
+    const mutationId = nextMutationId.current + 1;
+    nextMutationId.current = mutationId;
+    activeCategoryMutation.current = mutationId;
+    setCategoryBusy(true);
+    setCategoryError('');
+    try {
+      const result = await request();
+      if (
+        apiGeneration.current !== generation ||
+        activeCategoryMutation.current !== mutationId
+      ) {
+        return false;
+      }
+      apply(result);
+      return true;
+    } catch (error) {
+      if (
+        apiGeneration.current === generation &&
+        activeCategoryMutation.current === mutationId
+      ) {
+        setCategoryError(
+          error instanceof ApiError ? error.message : '操作失败，请稍后重试。',
+        );
+      }
+      return false;
+    } finally {
+      if (
+        apiGeneration.current === generation &&
+        activeCategoryMutation.current === mutationId
+      ) {
+        activeCategoryMutation.current = null;
+        setCategoryBusy(false);
+      }
+    }
+  };
+
+  const createCategory = (name: string): Promise<boolean> =>
+    runCategoryMutation(
+      () => managerApi.createCategory(name),
+      ({ category }) =>
+        setInventory((current) =>
+          current === null
+            ? current
+            : { ...current, categories: [...current.categories, category] },
+        ),
+    );
+
+  const renameCategory = (id: string, name: string): Promise<boolean> =>
+    runCategoryMutation(
+      () => managerApi.renameCategory(id, name),
+      ({ category }) =>
+        setInventory((current) =>
+          current === null
+            ? current
+            : {
+                ...current,
+                categories: current.categories.map((item) =>
+                  item.id === id ? category : item,
+                ),
+              },
+        ),
+    );
+
+  const reorderCategories = (
+    orderedCategoryIds: string[],
+  ): Promise<boolean> =>
+    runCategoryMutation(
+      () => managerApi.reorderCategories(orderedCategoryIds),
+      ({ categories }) =>
+        setInventory((current) =>
+          current === null ? current : { ...current, categories },
+        ),
+    );
+
+  const deleteCategory = (id: string): Promise<boolean> =>
+    runCategoryMutation(
+      () => managerApi.deleteCategory(id, { confirm: true }),
+      ({ updatedSkillIds }) => {
+        const updated = new Set(updatedSkillIds);
+        setInventory((current) => {
+          if (current === null) return current;
+          const moveToUncategorized = (
+            skill: (typeof current.skills)[number],
+          ) => (updated.has(skill.id) ? { ...skill, categoryId: null } : skill);
+          return {
+            ...current,
+            categories: current.categories.filter(
+              (category) => category.id !== id,
+            ),
+            skills: current.skills.map(moveToUncategorized),
+            scan: {
+              ...current.scan,
+              skills: current.scan.skills.map(moveToUncategorized),
+            },
+          };
+        });
+        setPreferences((current) =>
+          current.collection.kind === 'category' &&
+          current.collection.categoryId === id
+            ? { ...current, collection: { kind: 'all' } }
+            : current,
+        );
+      },
+    );
+
+  const closeCategoryDialog = (): void => {
+    setCategoryDialogOpen(false);
+    setCategoryError('');
+    window.setTimeout(() => categoryOpener.current?.focus(), 0);
+  };
+
+  useEffect(() => {
+    if (selectedSkillId === null || categoryDialogOpen) return;
+    const onKeyDown = (event: KeyboardEvent): void => {
+      if (event.key === 'Escape') closeDetail();
+    };
+    document.addEventListener('keydown', onKeyDown);
+    return () => document.removeEventListener('keydown', onKeyDown);
+  });
 
   const toggleSource = (source: (typeof preferences.sources)[number]): void => {
     setPreferences((current) => ({
@@ -208,6 +508,15 @@ export const App = ({ api }: AppProps) => {
     collection: preferences.collection,
     categoryNames,
   });
+  const categorySkillCounts: Record<string, number> = Object.fromEntries(
+    inventory.categories.map(({ id }) => [id, 0]),
+  );
+  for (const skill of inventory.skills) {
+    if (skill.categoryId !== null) {
+      categorySkillCounts[skill.categoryId] =
+        (categorySkillCounts[skill.categoryId] ?? 0) + 1;
+    }
+  }
   const warningEntryCount =
     inventory.scan.warnings.length +
     inventory.scan.roots.reduce(
@@ -222,13 +531,27 @@ export const App = ({ api }: AppProps) => {
   return (
     <main className="manager-shell">
       <header className="app-header">
-        <h1>技能管理器</h1>
+        <div className="header-primary">
+          <h1>技能管理器</h1>
+          <button
+            ref={categoryOpener}
+            className="manage-categories-button"
+            type="button"
+            onClick={() => {
+              setCategoryError('');
+              setCategoryDialogOpen(true);
+            }}
+          >
+            <FolderCog aria-hidden="true" size={16} />
+            管理分类
+          </button>
+        </div>
         <p className="scan-summary">
           {inventory.scan.roots.length} 个来源 · {inventory.skills.length} 个技能 ·{' '}
           {warningEntryCount} 个警告
         </p>
       </header>
-      <div className="app-shell">
+      <div className={`app-shell${selectedSkill === null ? '' : ' has-detail'}`}>
         <Sidebar
           categories={inventory.categories}
           counts={counts}
@@ -279,12 +602,54 @@ export const App = ({ api }: AppProps) => {
               <h2>没有符合条件的技能</h2>
             </div>
           ) : preferences.view === 'grid' ? (
-            <SkillGrid skills={visibleSkills} />
+            <SkillGrid
+              skills={visibleSkills}
+              selectedSkillId={selectedSkillId}
+              onSelect={selectSkill}
+            />
           ) : (
-            <SkillList skills={visibleSkills} />
+            <SkillList
+              skills={visibleSkills}
+              selectedSkillId={selectedSkillId}
+              onSelect={selectSkill}
+            />
           )}
         </section>
+        {selectedSkill !== null && (
+          <>
+            <button
+              className="detail-backdrop"
+              type="button"
+              aria-label="关闭详情"
+              onClick={closeDetail}
+            />
+            <DetailPanel
+              skill={selectedSkill}
+              categories={inventory.categories}
+              favoritePending={favoritePendingId === selectedSkill.id}
+              savePending={savePendingId === selectedSkill.id}
+              error={detailError}
+              onClose={closeDetail}
+              onFavorite={() => void toggleFavorite()}
+              onSave={saveSkill}
+              onDirtyChange={setDetailDirty}
+            />
+          </>
+        )}
       </div>
+      {categoryDialogOpen && (
+        <CategoryDialog
+          categories={inventory.categories}
+          skillCounts={categorySkillCounts}
+          busy={categoryBusy}
+          error={categoryError}
+          onClose={closeCategoryDialog}
+          onCreate={createCategory}
+          onRename={renameCategory}
+          onReorder={reorderCategories}
+          onDelete={deleteCategory}
+        />
+      )}
     </main>
   );
 };
