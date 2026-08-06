@@ -61,6 +61,70 @@ describe('skill manager API authentication', () => {
       favorite: true,
     });
   });
+
+  it('rejects an equal-length incorrect token and a token supplied only in the query', async () => {
+    const app = createApp({
+      token: TEST_TOKEN,
+      roots: [],
+      scan: async () => makeSnapshot(),
+      store: await createTestStore(),
+    });
+    const wrongToken = 'x'.repeat(TEST_TOKEN.length);
+
+    const wrong = await request(app)
+      .patch('/api/skills/skill-one')
+      .set('Host', '127.0.0.1:43127')
+      .set('x-skill-manager-token', wrongToken)
+      .send({ favorite: true });
+    const queryOnly = await request(app)
+      .patch(
+        `/api/skills/skill-one?x-skill-manager-token=${encodeURIComponent(TEST_TOKEN)}`,
+      )
+      .set('Host', '127.0.0.1:43127')
+      .send({ favorite: true });
+
+    expect(wrong.status).toBe(403);
+    expect(queryOnly.status).toBe(403);
+    expect(wrong.body.error.code).toBe('FORBIDDEN');
+    expect(queryOnly.body.error.code).toBe('FORBIDDEN');
+  });
+
+  it('never writes token values to the provided logger', async () => {
+    const logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn() };
+    const app = createApp({
+      token: TEST_TOKEN,
+      roots: [],
+      scan: async () => makeSnapshot(),
+      store: await createTestStore(),
+      logger,
+    });
+
+    await request(app)
+      .patch('/api/skills/skill-one')
+      .set('Host', 'localhost:43127')
+      .set('x-skill-manager-token', TEST_TOKEN)
+      .send({ favorite: true });
+    await request(app)
+      .patch('/api/skills/skill-one')
+      .set('Host', 'localhost:43127')
+      .set('x-skill-manager-token', 'x'.repeat(TEST_TOKEN.length))
+      .send({ favorite: false });
+    await request(app)
+      .patch(
+        `/api/skills/skill-one?x-skill-manager-token=${encodeURIComponent(TEST_TOKEN)}`,
+      )
+      .set('Host', 'localhost:43127')
+      .send({ favorite: false });
+
+    expect(JSON.stringify(logger)).not.toContain(TEST_TOKEN);
+    expect(
+      JSON.stringify([
+        logger.info.mock.calls,
+        logger.warn.mock.calls,
+        logger.error.mock.calls,
+      ]),
+    ).not.toContain(TEST_TOKEN);
+  });
 });
 
 describe('skill manager API request perimeter', () => {
@@ -86,6 +150,28 @@ describe('skill manager API request perimeter', () => {
     expect(isLoopbackAddress('::ffff:127.0.0.1')).toBe(true);
     expect(isLoopbackAddress('192.168.1.20')).toBe(false);
     expect(isLoopbackAddress(undefined)).toBe(false);
+  });
+
+  it('rejects an injected non-loopback request before the route handler', async () => {
+    const scan = vi.fn(async () => makeSnapshot());
+    const app = createApp({
+      token: TEST_TOKEN,
+      roots: [],
+      scan,
+      store: await createTestStore(),
+      remoteAddress: () => '192.168.1.20',
+    });
+
+    const response = await request(app)
+      .get('/api/inventory')
+      .set('Host', 'localhost:43127');
+
+    expect(response.status).toBe(403);
+    expect(response.body.error).toEqual({
+      code: 'LOCAL_ONLY',
+      message: '仅允许本机访问。',
+    });
+    expect(scan).not.toHaveBeenCalled();
   });
 
   it('rejects a non-local Host header before API handling', async () => {
@@ -226,6 +312,43 @@ describe('skill manager scan composition', () => {
     expect(scan).toHaveBeenCalledTimes(1);
   });
 
+  it('deduplicates simultaneous explicit rescans', async () => {
+    let release: ((snapshot: ReturnType<typeof makeSnapshot>) => void) | undefined;
+    const scan = vi.fn(
+      () =>
+        new Promise<ReturnType<typeof makeSnapshot>>((resolve) => {
+          release = resolve;
+        }),
+    );
+    const app = createApp({
+      token: TEST_TOKEN,
+      roots: [],
+      scan,
+      store: await createTestStore(),
+    });
+
+    const first = request(app)
+      .post('/api/scan')
+      .set('Host', 'localhost:43127')
+      .set('x-skill-manager-token', TEST_TOKEN)
+      .send({})
+      .then((response) => response);
+    const second = request(app)
+      .post('/api/scan')
+      .set('Host', 'localhost:43127')
+      .set('x-skill-manager-token', TEST_TOKEN)
+      .send({})
+      .then((response) => response);
+    await vi.waitFor(() => expect(scan).toHaveBeenCalledTimes(1));
+    release?.(makeSnapshot());
+
+    const [firstResponse, secondResponse] = await Promise.all([first, second]);
+    expect(firstResponse.status).toBe(200);
+    expect(secondResponse.status).toBe(200);
+    expect(firstResponse.body.inventory).toEqual(secondResponse.body.inventory);
+    expect(scan).toHaveBeenCalledTimes(1);
+  });
+
   it('rescans on demand and returns the refreshed inventory', async () => {
     const snapshots = [
       makeSnapshot(),
@@ -331,6 +454,7 @@ describe('skill manager scan composition', () => {
 describe('skill and category mutations', () => {
   it.each([
     ['POST', '/api/scan', {}],
+    ['PATCH', '/api/skills/skill-one', { favorite: true }],
     ['POST', '/api/categories', { name: 'Product' }],
     ['PATCH', '/api/categories/category-one', { name: 'Renamed' }],
     ['PUT', '/api/categories/order', { orderedCategoryIds: [] }],
@@ -595,6 +719,47 @@ describe('API input and failure mapping', () => {
 });
 
 describe('static client delivery', () => {
+  it.each([
+    ['without a static path', undefined],
+    [
+      'with a missing static path',
+      path.join(os.tmpdir(), 'missing-skill-client'),
+    ],
+  ])(
+    'keeps APIs available and reports the client unavailable %s',
+    async (_label, staticClientPath) => {
+      const dependencies = {
+        token: TEST_TOKEN,
+        roots: [],
+        scan: async () => makeSnapshot(),
+        store: await createTestStore(),
+      };
+      const app = createApp(
+        staticClientPath === undefined
+          ? dependencies
+          : { ...dependencies, staticClientPath },
+      );
+
+      const health = await request(app)
+        .get('/api/health')
+        .set('Host', 'localhost:43127');
+      const inventory = await request(app)
+        .get('/api/inventory')
+        .set('Host', 'localhost:43127');
+      const root = await request(app)
+        .get('/')
+        .set('Host', 'localhost:43127');
+
+      expect(health.status).toBe(200);
+      expect(inventory.status).toBe(200);
+      expect(root.status).toBe(404);
+      expect(root.body.error).toEqual({
+        code: 'CLIENT_UNAVAILABLE',
+        message: '客户端资源尚未构建。',
+      });
+    },
+  );
+
   it('serves assets and injects a safely escaped bootstrap token into index HTML', async () => {
     const directory = await mkdtemp(path.join(os.tmpdir(), 'skill-client-'));
     const token = 'token</script>\u2028\u2029';

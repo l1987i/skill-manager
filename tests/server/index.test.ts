@@ -1,18 +1,22 @@
-import { stat } from 'node:fs/promises';
+import { mkdir, readFile, stat, writeFile } from 'node:fs/promises';
 import type { Server } from 'node:http';
 import { mkdtemp } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 
+import request from 'supertest';
 import { describe, expect, it, vi } from 'vitest';
 
 import type { ManagerConfig } from '../../src/server/config.js';
 import {
+  createProductionDependencies,
   loadOrCreateToken,
+  type ListenFunction,
   StartupError,
   startServer,
 } from '../../src/server/index.js';
 import { UserStore } from '../../src/server/store.js';
+import { makeSnapshot } from '../helpers/server-fakes.js';
 
 const configFor = (directory: string): ManagerConfig => ({
   port: 43127,
@@ -89,5 +93,74 @@ describe('server startup', () => {
       code: expectedCode,
       message,
     } satisfies Partial<StartupError>);
+  });
+
+  it('builds and starts production dependencies from isolated HOME and application-support defaults', async () => {
+    const homeDirectory = await mkdtemp(
+      path.join(os.tmpdir(), 'skill-production-home-'),
+    );
+    const applicationSupportDirectory = path.join(homeDirectory, 'app-support');
+    const customRoot = path.join(homeDirectory, 'custom-skills');
+    await mkdir(applicationSupportDirectory, { recursive: true });
+    await writeFile(
+      path.join(applicationSupportDirectory, 'config.json'),
+      JSON.stringify({
+        version: 1,
+        defaultRoots: { agents: false },
+        roots: [{ kind: 'custom', path: customRoot }],
+      }),
+    );
+
+    const dependencies = await createProductionDependencies({
+      homeDirectory,
+      applicationSupportDirectory,
+    });
+    const initialToken = await readFile(dependencies.config.tokenPath, 'utf8');
+    const tokenMode = (await stat(dependencies.config.tokenPath)).mode & 0o777;
+    const scan = vi.fn(async () => makeSnapshot());
+    let capturedApp: Parameters<ListenFunction>[0] | undefined;
+    const listen = vi.fn(async (app: Parameters<ListenFunction>[0]) => {
+      capturedApp = app;
+      return { close: vi.fn() } as unknown as Server;
+    });
+
+    await startServer({
+      homeDirectory,
+      applicationSupportDirectory,
+      scan,
+      listen,
+      logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
+    });
+    expect(capturedApp).toBeDefined();
+    const inventory = await request(capturedApp!)
+      .get('/api/inventory')
+      .set('Host', 'localhost:43127');
+    const userData = JSON.parse(
+      await readFile(dependencies.config.userDataPath, 'utf8'),
+    ) as { version: number };
+
+    expect(tokenMode).toBe(0o600);
+    expect(await readFile(dependencies.config.tokenPath, 'utf8')).toBe(
+      initialToken,
+    );
+    expect(userData.version).toBe(1);
+    expect(listen).toHaveBeenCalledWith(
+      expect.any(Function),
+      43127,
+      '127.0.0.1',
+    );
+    expect(inventory.status).toBe(200);
+    expect(scan).toHaveBeenCalledWith([
+      { kind: 'codex', path: path.join(homeDirectory, '.codex/skills') },
+      {
+        kind: 'cc-switch',
+        path: path.join(homeDirectory, '.cc-switch/skills'),
+      },
+      {
+        kind: 'plugin',
+        path: path.join(homeDirectory, '.codex/plugins/cache'),
+      },
+      { kind: 'custom', path: customRoot },
+    ]);
   });
 });

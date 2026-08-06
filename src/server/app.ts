@@ -23,6 +23,7 @@ export interface AppDependencies {
   staticClientPath?: string;
   logger?: Pick<Console, 'info' | 'warn' | 'error'>;
   clock?: () => Date;
+  remoteAddress?: (request: Request) => string | undefined;
 }
 
 const errorBody = (code: string, message: string): MutationErrorResponse => ({
@@ -136,6 +137,17 @@ const sendInvalidInput = (response: Response): void => {
   response.status(400).json(errorBody('INVALID_INPUT', '请求内容无效。'));
 };
 
+const sendClientUnavailable = (response: Response): void => {
+  response
+    .status(404)
+    .json(errorBody('CLIENT_UNAVAILABLE', '客户端资源尚未构建。'));
+};
+
+const unknownErrorCode = (error: unknown): unknown =>
+  typeof error === 'object' && error !== null && 'code' in error
+    ? error.code
+    : undefined;
+
 const bootstrapJson = (token: string): string =>
   JSON.stringify({ token })
     .replace(/</g, '\\u003c')
@@ -175,11 +187,13 @@ const mergeInventory = (
 export const createApp = (deps: AppDependencies): express.Express => {
   const app = express();
   const runScanner = deps.scan ?? scanRoots;
+  const remoteAddress =
+    deps.remoteAddress ?? ((request: Request) => request.socket.remoteAddress);
   let snapshot: ScanSnapshot | undefined;
   let scanInFlight: Promise<InventoryResponse> | undefined;
 
   app.use((request, response, next) => {
-    if (!isLoopbackAddress(request.socket.remoteAddress)) {
+    if (!isLoopbackAddress(remoteAddress(request))) {
       response
         .status(403)
         .json(errorBody('LOCAL_ONLY', '仅允许本机访问。'));
@@ -395,6 +409,10 @@ export const createApp = (deps: AppDependencies): express.Express => {
         const html = await readFile(path.join(staticRoot, 'index.html'), 'utf8');
         response.type('html').send(injectBootstrap(html, deps.token));
       } catch (error) {
+        if (unknownErrorCode(error) === 'ENOENT') {
+          sendClientUnavailable(response);
+          return;
+        }
         next(error);
       }
     });
@@ -406,6 +424,10 @@ export const createApp = (deps: AppDependencies): express.Express => {
       }),
     );
   }
+
+  app.get('/', (_request, response) => {
+    sendClientUnavailable(response);
+  });
 
   app.use((error: unknown, _request: Request, response: Response, _next: NextFunction) => {
     const errorType =
@@ -448,10 +470,7 @@ export const createApp = (deps: AppDependencies): express.Express => {
         );
       return;
     }
-    const errorCode =
-      typeof error === 'object' && error !== null && 'code' in error
-        ? error.code
-        : undefined;
+    const errorCode = unknownErrorCode(error);
     if (errorCode === 'ENOENT') {
       response.status(404).json(errorBody('NOT_FOUND', '未找到请求的资源。'));
       return;
