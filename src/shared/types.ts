@@ -58,6 +58,9 @@ export interface UserSkillState {
   categoryId: string | null;
   note: string;
   updatedAt: IsoTimestamp;
+  firstSeenAt: IsoTimestamp;
+  lastSeenAt: IsoTimestamp;
+  missingSince: IsoTimestamp | null;
 }
 
 export interface UserData {
@@ -115,6 +118,14 @@ export interface UpdateCategoryRequest {
 
 export interface UpdateCategoryResponse {
   category: Category;
+}
+
+export interface ReorderCategoriesRequest {
+  orderedCategoryIds: string[];
+}
+
+export interface ReorderCategoriesResponse {
+  categories: Category[];
 }
 
 export interface DeleteCategoryRequest {
