@@ -228,10 +228,11 @@ test.describe.serial('Skill Manager real browser workflow', () => {
 
     const favorite = detail.getByRole('button', { name: `收藏 ${sharedTitle}` });
     await favorite.click();
-    await expect(detail.getByRole('button', { name: `取消收藏 ${sharedTitle}` })).toHaveAttribute(
-      'aria-pressed',
-      'true',
-    );
+    const persistedFavorite = detail.getByRole('button', {
+      name: `取消收藏 ${sharedTitle}`,
+    });
+    await expect(persistedFavorite).toHaveAttribute('aria-pressed', 'true');
+    await expect(persistedFavorite).toBeEnabled();
 
     const categoryOpener = page.getByRole('button', { name: '管理分类' });
     await categoryOpener.click();

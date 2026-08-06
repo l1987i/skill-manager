@@ -1,4 +1,11 @@
-import { mkdir, mkdtemp, writeFile } from 'node:fs/promises';
+import {
+  chmod,
+  mkdir,
+  mkdtemp,
+  symlink,
+  unlink,
+  writeFile,
+} from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 
@@ -54,6 +61,15 @@ describe('smoke scan source snapshots', () => {
 
     expect(() => assertSourceSnapshotUnchanged(before, unchanged)).not.toThrow();
     expect(unchanged.files.size).toBe(2);
+    expect(unchanged.coverageComplete).toBe(true);
+    expect(unchanged.errors).toEqual([]);
+
+    expect(() =>
+      assertSourceSnapshotUnchanged(before, {
+        ...unchanged,
+        warningCount: unchanged.warningCount + 1,
+      }),
+    ).toThrow(/snapshot state changed/i);
 
     await writeFile(
       skillPath,
@@ -65,4 +81,62 @@ describe('smoke scan source snapshots', () => {
       /source files changed/i,
     );
   });
+
+  it.skipIf(process.platform === 'win32')(
+    'records exact broken symlink identity and fails closed for unreadable candidate metadata',
+    async () => {
+      const temporary = await mkdtemp(path.join(os.tmpdir(), 'smoke-link-'));
+      const root = path.join(temporary, 'skills');
+      const candidate = path.join(root, 'candidate');
+      const skillPath = path.join(candidate, 'SKILL.md');
+      await mkdir(candidate, { recursive: true });
+      await symlink('missing-one.md', skillPath);
+
+      const first = await snapshotSkillSourceFiles([
+        { kind: 'custom', path: root },
+      ]);
+
+      expect(first.coverageComplete).toBe(false);
+      expect(first.errors.length).toBeGreaterThan(0);
+      expect(first.symlinks.get(skillPath)).toBe('missing-one.md');
+      expect(() => assertSourceSnapshotUnchanged(first, first)).toThrow(
+        /coverage incomplete/i,
+      );
+
+      await unlink(skillPath);
+      await symlink('missing-two.md', skillPath);
+      const second = await snapshotSkillSourceFiles([
+        { kind: 'custom', path: root },
+      ]);
+      expect(second.symlinks.get(skillPath)).toBe('missing-two.md');
+    },
+  );
+
+  it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
+    'fails closed when a discovered subtree cannot be read',
+    async () => {
+      const temporary = await mkdtemp(path.join(os.tmpdir(), 'smoke-tree-'));
+      const root = path.join(temporary, 'skills');
+      const unreadable = path.join(root, 'unreadable');
+      await mkdir(unreadable, { recursive: true });
+      await writeFile(
+        path.join(unreadable, 'SKILL.md'),
+        '---\nname: hidden\ndescription: Must not be omitted.\n---\n',
+      );
+      await chmod(unreadable, 0o000);
+
+      try {
+        const snapshot = await snapshotSkillSourceFiles([
+          { kind: 'custom', path: root },
+        ]);
+        expect(snapshot.coverageComplete).toBe(false);
+        expect(snapshot.errors.length).toBeGreaterThan(0);
+        expect(() => assertSourceSnapshotUnchanged(snapshot, snapshot)).toThrow(
+          /coverage incomplete/i,
+        );
+      } finally {
+        await chmod(unreadable, 0o700);
+      }
+    },
+  );
 });

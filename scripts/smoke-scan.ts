@@ -1,5 +1,12 @@
 import { createHash } from 'node:crypto';
-import { lstat, readFile, readdir, realpath, stat } from 'node:fs/promises';
+import {
+  lstat,
+  readFile,
+  readdir,
+  readlink,
+  realpath,
+  stat,
+} from 'node:fs/promises';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 
@@ -13,6 +20,8 @@ export interface SourceFileSnapshot {
   files: Map<string, string>;
   symlinks: Map<string, string>;
   warningCount: number;
+  coverageComplete: boolean;
+  errors: string[];
 }
 
 const withinRoot = (candidate: string, root: string): boolean =>
@@ -26,13 +35,30 @@ const sourceMetadataFile = (filePath: string): boolean =>
 const hashFile = async (filePath: string): Promise<string> =>
   createHash('sha256').update(await readFile(filePath)).digest('hex');
 
+const errorCode = (error: unknown): string =>
+  typeof error === 'object' &&
+  error !== null &&
+  'code' in error &&
+  typeof error.code === 'string'
+    ? error.code
+    : 'UNKNOWN';
+
 export const snapshotSkillSourceFiles = async (
   roots: readonly ScanRootDescriptor[],
 ): Promise<SourceFileSnapshot> => {
   const files = new Map<string, string>();
   const symlinks = new Map<string, string>();
   const visitedDirectories = new Set<string>();
+  const errors: string[] = [];
   let warningCount = 0;
+
+  const warn = (): void => {
+    warningCount += 1;
+  };
+  const coverageError = (scope: string, error: unknown): void => {
+    warningCount += 1;
+    errors.push(`${scope} (${errorCode(error)})`);
+  };
 
   const walk = async (
     directory: string,
@@ -45,8 +71,8 @@ export const snapshotSkillSourceFiles = async (
         warningCount += 1;
         return;
       }
-    } catch {
-      warningCount += 1;
+    } catch (error) {
+      coverageError(`Unable to resolve discovered subtree ${directory}`, error);
       return;
     }
     if (visitedDirectories.has(resolvedDirectory)) return;
@@ -55,8 +81,8 @@ export const snapshotSkillSourceFiles = async (
     let entries;
     try {
       entries = await readdir(directory, { withFileTypes: true });
-    } catch {
-      warningCount += 1;
+    } catch (error) {
+      coverageError(`Unable to read discovered subtree ${directory}`, error);
       return;
     }
     for (const entry of entries) {
@@ -66,17 +92,21 @@ export const snapshotSkillSourceFiles = async (
         continue;
       }
       if (entry.isSymbolicLink()) {
+        try {
+          symlinks.set(entryPath, await readlink(entryPath));
+        } catch (error) {
+          coverageError(`Unable to read symlink ${entryPath}`, error);
+          continue;
+        }
         let target: string;
         try {
           target = await realpath(entryPath);
-          symlinks.set(entryPath, target);
-        } catch {
-          symlinks.set(entryPath, '<unavailable>');
-          warningCount += 1;
+        } catch (error) {
+          coverageError(`Unable to resolve symlink ${entryPath}`, error);
           continue;
         }
         if (!withinRoot(target, resolvedRoot)) {
-          warningCount += 1;
+          warn();
           continue;
         }
         try {
@@ -86,16 +116,16 @@ export const snapshotSkillSourceFiles = async (
           } else if (targetStat.isFile() && sourceMetadataFile(entryPath)) {
             files.set(entryPath, await hashFile(entryPath));
           }
-        } catch {
-          warningCount += 1;
+        } catch (error) {
+          coverageError(`Unable to inspect symlink target ${entryPath}`, error);
         }
         continue;
       }
       if (!entry.isFile() || !sourceMetadataFile(entryPath)) continue;
       try {
         files.set(entryPath, await hashFile(entryPath));
-      } catch {
-        warningCount += 1;
+      } catch (error) {
+        coverageError(`Unable to hash source metadata ${entryPath}`, error);
       }
     }
   };
@@ -103,24 +133,51 @@ export const snapshotSkillSourceFiles = async (
   for (const root of roots) {
     const configuredRoot = path.resolve(root.path);
     let resolvedRoot: string;
+    let rootStat;
     try {
-      const rootStat = await lstat(configuredRoot);
-      resolvedRoot = await realpath(configuredRoot);
-      if (rootStat.isSymbolicLink()) {
-        symlinks.set(configuredRoot, resolvedRoot);
+      rootStat = await lstat(configuredRoot);
+    } catch (error) {
+      if (errorCode(error) === 'ENOENT' || errorCode(error) === 'ENOTDIR') {
+        warn();
+      } else {
+        coverageError(
+          `Unable to inspect configured root ${configuredRoot}`,
+          error,
+        );
       }
-      if (!(await stat(resolvedRoot)).isDirectory()) {
-        warningCount += 1;
+      continue;
+    }
+    if (rootStat.isSymbolicLink()) {
+      try {
+        symlinks.set(configuredRoot, await readlink(configuredRoot));
+      } catch (error) {
+        coverageError(`Unable to read root symlink ${configuredRoot}`, error);
         continue;
       }
-    } catch {
-      warningCount += 1;
+    }
+    try {
+      resolvedRoot = await realpath(configuredRoot);
+      if (!(await stat(resolvedRoot)).isDirectory()) {
+        warn();
+        continue;
+      }
+    } catch (error) {
+      coverageError(
+        `Unable to resolve configured root ${configuredRoot}`,
+        error,
+      );
       continue;
     }
     await walk(configuredRoot, resolvedRoot);
   }
 
-  return { files, symlinks, warningCount };
+  return {
+    files,
+    symlinks,
+    warningCount,
+    coverageComplete: errors.length === 0,
+    errors,
+  };
 };
 
 const mapsEqual = (
@@ -134,6 +191,19 @@ export const assertSourceSnapshotUnchanged = (
   before: SourceFileSnapshot,
   after: SourceFileSnapshot,
 ): void => {
+  if (!before.coverageComplete || !after.coverageComplete) {
+    throw new Error(
+      `Skill source coverage incomplete (before=${before.errors.length}, after=${after.errors.length}).`,
+    );
+  }
+  if (
+    before.warningCount !== after.warningCount ||
+    before.coverageComplete !== after.coverageComplete ||
+    before.errors.length !== after.errors.length ||
+    before.errors.some((error, index) => after.errors[index] !== error)
+  ) {
+    throw new Error('Skill source snapshot state changed during smoke scan.');
+  }
   if (
     !mapsEqual(before.files, after.files) ||
     !mapsEqual(before.symlinks, after.symlinks)

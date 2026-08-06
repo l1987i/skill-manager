@@ -17,8 +17,10 @@ interface PackageManifest {
     node: string;
   };
   scripts: {
+    build: string;
     check: string;
     start: string;
+    'test:e2e': string;
     typecheck?: string;
   };
 }
@@ -73,6 +75,20 @@ describe('client build configuration', () => {
 });
 
 describe('project toolchain configuration', () => {
+  it('makes standalone E2E self-building and reproducible with Playwright Chromium', () => {
+    const packageManifest = readJson<PackageManifest>('package.json');
+    const playwrightConfig = readFileSync('playwright.config.ts', 'utf8');
+
+    expect(packageManifest.scripts['test:e2e']).toBe(
+      'playwright install chromium && npm run build && playwright test',
+    );
+    expect(packageManifest.scripts.check).toBe(
+      'npm run test && npm run typecheck && npm run test:e2e',
+    );
+    expect(playwrightConfig).toContain("name: 'chromium'");
+    expect(playwrightConfig).not.toMatch(/channel\s*:/);
+  });
+
   it('runs strict root typechecking from the aggregate check', () => {
     const packageManifest = readJson<PackageManifest>('package.json');
 
