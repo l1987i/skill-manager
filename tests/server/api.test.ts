@@ -917,6 +917,96 @@ describe('static client delivery', () => {
     expect(response.text).not.toContain('static secret');
   });
 
+  it.each([
+    '/%61pi/leak',
+    '/a%70i/leak',
+    '/api%2fleak',
+    '/api%2Fleak',
+    '/%61pi%2Fleak',
+    '/api%5cleak',
+  ])('rejects an encoded API namespace bypass: %s', async (encodedPath) => {
+    const directory = await mkdtemp(path.join(os.tmpdir(), 'skill-client-'));
+    await mkdir(path.join(directory, 'api'));
+    await writeFile(path.join(directory, 'index.html'), '<html>Client</html>');
+    await writeFile(
+      path.join(directory, 'api', 'leak'),
+      '<html>static secret</html>',
+    );
+    const app = createApp({
+      token: TEST_TOKEN,
+      roots: [],
+      scan: async () => makeSnapshot(),
+      store: await createTestStore(),
+      staticClientPath: directory,
+    });
+
+    const response = await request(app)
+      .get(encodedPath)
+      .set('Host', 'localhost:43127');
+
+    expect(response.status).toBe(404);
+    expect(response.type).toBe('application/json');
+    expect(response.headers['cache-control']).toBe('no-store');
+    expect(response.body.error).toEqual({
+      code: 'API_NOT_FOUND',
+      message: '未找到请求的 API。',
+    });
+    expect(response.text).not.toContain('static secret');
+  });
+
+  it.each(['/api%2', '/%ZZapi/leak', '/asset%'])(
+    'rejects malformed percent encoding with stable JSON: %s',
+    async (malformedPath) => {
+      const directory = await mkdtemp(path.join(os.tmpdir(), 'skill-client-'));
+      await writeFile(path.join(directory, 'index.html'), '<html>Client</html>');
+      const app = createApp({
+        token: TEST_TOKEN,
+        roots: [],
+        scan: async () => makeSnapshot(),
+        store: await createTestStore(),
+        staticClientPath: directory,
+      });
+
+      const response = await request(app)
+        .get(malformedPath)
+        .set('Host', 'localhost:43127');
+
+      expect(response.status).toBe(400);
+      expect(response.type).toBe('application/json');
+      expect(response.headers['cache-control']).toBe('no-store');
+      expect(response.body.error).toEqual({
+        code: 'INVALID_PATH',
+        message: '请求路径格式无效。',
+      });
+    },
+  );
+
+  it('keeps ordinary static query strings and Unicode filenames available', async () => {
+    const directory = await mkdtemp(path.join(os.tmpdir(), 'skill-client-'));
+    await writeFile(path.join(directory, 'index.html'), '<html>Client</html>');
+    await writeFile(path.join(directory, 'asset.js'), 'normal asset');
+    await writeFile(path.join(directory, '你好.txt'), 'unicode asset');
+    const app = createApp({
+      token: TEST_TOKEN,
+      roots: [],
+      scan: async () => makeSnapshot(),
+      store: await createTestStore(),
+      staticClientPath: directory,
+    });
+
+    const asset = await request(app)
+      .get('/asset.js?next=%2Fapi%2Fleak')
+      .set('Host', 'localhost:43127');
+    const unicode = await request(app)
+      .get('/%E4%BD%A0%E5%A5%BD.txt')
+      .set('Host', 'localhost:43127');
+
+    expect(asset.status).toBe(200);
+    expect(asset.text).toBe('normal asset');
+    expect(unicode.status).toBe(200);
+    expect(unicode.text).toBe('unicode asset');
+  });
+
   it('does not serve files outside the configured static directory', async () => {
     const parent = await mkdtemp(path.join(os.tmpdir(), 'skill-client-'));
     const directory = path.join(parent, 'dist');

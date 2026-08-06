@@ -143,6 +143,12 @@ const sendClientUnavailable = (response: Response): void => {
     .json(errorBody('CLIENT_UNAVAILABLE', '客户端资源尚未构建。'));
 };
 
+const sendApiNotFound = (response: Response): void => {
+  response
+    .status(404)
+    .json(errorBody('API_NOT_FOUND', '未找到请求的 API。'));
+};
+
 const unknownErrorCode = (error: unknown): unknown =>
   typeof error === 'object' && error !== null && 'code' in error
     ? error.code
@@ -163,6 +169,17 @@ const CONTENT_SECURITY_POLICY = [
 
 const isApiPath = (requestPath: string): boolean =>
   requestPath === '/api' || requestPath.startsWith('/api/');
+
+const rawPathFrom = (originalUrl: string): string => {
+  const queryStart = originalUrl.indexOf('?');
+  return queryStart === -1 ? originalUrl : originalUrl.slice(0, queryStart);
+};
+
+const firstDecodedSegment = (decodedPath: string): string =>
+  decodedPath.replace(/^[\\/]+/, '').split(/[\\/]/, 1)[0] ?? '';
+
+const firstRawSegment = (rawPath: string): string =>
+  rawPath.replace(/^\/+/, '').split('/', 1)[0] ?? '';
 
 const bootstrapJson = (token: string): string =>
   JSON.stringify({ token })
@@ -217,6 +234,29 @@ export const createApp = (deps: AppDependencies): express.Express => {
       'X-Content-Type-Options': 'nosniff',
     });
     if (isApiPath(request.path)) response.set('Cache-Control', 'no-store');
+    next();
+  });
+
+  app.use((request, response, next) => {
+    const rawPath = rawPathFrom(request.originalUrl);
+    let decodedPath: string;
+    try {
+      decodedPath = decodeURIComponent(rawPath);
+    } catch {
+      response
+        .set('Cache-Control', 'no-store')
+        .status(400)
+        .json(errorBody('INVALID_PATH', '请求路径格式无效。'));
+      return;
+    }
+    if (
+      firstDecodedSegment(decodedPath) === 'api' &&
+      firstRawSegment(rawPath) !== 'api'
+    ) {
+      response.set('Cache-Control', 'no-store');
+      sendApiNotFound(response);
+      return;
+    }
     next();
   });
 
@@ -431,9 +471,7 @@ export const createApp = (deps: AppDependencies): express.Express => {
   );
 
   app.use('/api', (_request, response) => {
-    response
-      .status(404)
-      .json(errorBody('API_NOT_FOUND', '未找到请求的 API。'));
+    sendApiNotFound(response);
   });
 
   if (deps.staticClientPath !== undefined) {
