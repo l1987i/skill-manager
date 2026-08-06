@@ -510,7 +510,7 @@ export const createApp = (deps: AppDependencies): express.Express => {
     });
     app.use(
       express.static(staticRoot, {
-        dotfiles: 'allow',
+        dotfiles: 'deny',
         fallthrough: true,
         index: false,
       }),

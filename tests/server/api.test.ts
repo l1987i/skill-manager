@@ -1127,7 +1127,7 @@ describe('static client delivery', () => {
     const directory = await mkdtemp(path.join(os.tmpdir(), 'skill-client-'));
     await writeFile(path.join(directory, 'index.html'), '<html>Client</html>');
     await writeFile(path.join(directory, 'app.min.js'), 'minified asset');
-    await writeFile(path.join(directory, '..name'), 'double-dot name');
+    await writeFile(path.join(directory, 'name..part'), 'double-dot name');
     const app = createApp({
       token: TEST_TOKEN,
       roots: [],
@@ -1140,15 +1140,45 @@ describe('static client delivery', () => {
       .get('/app.min.js')
       .set('Host', 'localhost:43127');
     const doubleDot = await request(app)
-      .get('/..name')
+      .get('/name..part')
       .set('Host', 'localhost:43127');
 
     expect(minified.status).toBe(200);
     expect(minified.text).toBe('minified asset');
     expect(doubleDot.status).toBe(200);
-    expect(Buffer.from(doubleDot.body).toString('utf8')).toBe(
-      'double-dot name',
+    expect(Buffer.from(doubleDot.body).toString('utf8')).toBe('double-dot name');
+  });
+
+  it.each([
+    ['/.env', 'root environment secret'],
+    ['/%2eenv', 'root environment secret'],
+    ['/.hidden', 'root hidden secret'],
+    ['/nested/.secret', 'nested hidden secret'],
+    ['/nested/%2esecret', 'nested hidden secret'],
+    ['/..name', 'leading double-dot secret'],
+  ])('never serves a static dotfile: %s', async (dotfilePath, secret) => {
+    const directory = await mkdtemp(path.join(os.tmpdir(), 'skill-client-'));
+    await mkdir(path.join(directory, 'nested'));
+    await writeFile(path.join(directory, 'index.html'), '<html>Client</html>');
+    await writeFile(path.join(directory, '.env'), 'root environment secret');
+    await writeFile(path.join(directory, '.hidden'), 'root hidden secret');
+    await writeFile(path.join(directory, '..name'), 'leading double-dot secret');
+    await writeFile(
+      path.join(directory, 'nested', '.secret'),
+      'nested hidden secret',
     );
+    const app = createApp({
+      token: TEST_TOKEN,
+      roots: [],
+      scan: async () => makeSnapshot(),
+      store: await createTestStore(),
+      staticClientPath: directory,
+    });
+
+    const response = await rawGet(app, dotfilePath);
+
+    expect(response.status).toBeGreaterThanOrEqual(400);
+    expect(response.text).not.toContain(secret);
   });
 
   it('keeps ordinary static query strings and Unicode filenames available', async () => {
