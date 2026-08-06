@@ -1,6 +1,14 @@
-import { randomBytes } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
+import { constants as fsConstants } from 'node:fs';
 import { createServer, type Server } from 'node:http';
-import { chmod, mkdir, open, readFile } from 'node:fs/promises';
+import {
+  link,
+  mkdir,
+  open,
+  rename,
+  rm,
+  type FileHandle,
+} from 'node:fs/promises';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 
@@ -18,7 +26,8 @@ import { UserStore } from './store.js';
 export type StartupErrorCode =
   | 'PORT_IN_USE'
   | 'BIND_DENIED'
-  | 'INVALID_TOKEN';
+  | 'INVALID_TOKEN'
+  | 'TOKEN_PUBLISH_FAILED';
 
 export class StartupError extends Error {
   constructor(
@@ -72,6 +81,11 @@ export interface ProductionDependencies {
   scan: AppDependencies['scan'] | undefined;
 }
 
+export interface TokenFileOptions {
+  writeToken?: (handle: FileHandle, contents: string) => Promise<void>;
+  linkFile?: (temporaryPath: string, tokenPath: string) => Promise<void>;
+}
+
 const errorCode = (error: unknown): unknown =>
   typeof error === 'object' && error !== null && 'code' in error
     ? error.code
@@ -108,28 +122,137 @@ const productionOptionsFor = (
   return productionOptions;
 };
 
-export const loadOrCreateToken = async (tokenPath: string): Promise<string> => {
-  await mkdir(path.dirname(tokenPath), { recursive: true });
-  const token = randomBytes(32).toString('hex');
-  try {
-    const handle = await open(tokenPath, 'wx', 0o600);
-    try {
-      await handle.writeFile(`${token}\n`, 'utf8');
-      await handle.sync();
-    } finally {
-      await handle.close();
-    }
-    return token;
-  } catch (error) {
-    if (errorCode(error) !== 'EEXIST') throw error;
-  }
+const TOKEN_FILE_PATTERN = /^[0-9a-f]{64}$/;
 
-  await chmod(tokenPath, 0o600);
-  const existing = (await readFile(tokenPath, 'utf8')).trim();
-  if (existing.length === 0) {
-    throw new StartupError('INVALID_TOKEN', '访问凭证文件为空。');
+const invalidToken = (): StartupError =>
+  new StartupError('INVALID_TOKEN', '访问凭证文件格式无效。');
+
+const readPersistedToken = async (
+  tokenPath: string,
+): Promise<string | undefined> => {
+  let handle: FileHandle;
+  try {
+    handle = await open(
+      tokenPath,
+      fsConstants.O_RDONLY | fsConstants.O_NOFOLLOW,
+    );
+  } catch (error) {
+    if (errorCode(error) === 'ENOENT') return undefined;
+    if (errorCode(error) === 'ELOOP') throw invalidToken();
+    throw error;
   }
-  return existing;
+  try {
+    if (!(await handle.stat()).isFile()) throw invalidToken();
+    const contents = await handle.readFile('utf8');
+    if (!TOKEN_FILE_PATTERN.test(contents)) throw invalidToken();
+    await handle.chmod(0o600);
+    await handle.sync();
+    return contents;
+  } finally {
+    await handle.close();
+  }
+};
+
+const syncDirectory = async (directory: string): Promise<void> => {
+  const handle = await open(directory, 'r');
+  try {
+    await handle.sync();
+  } finally {
+    await handle.close();
+  }
+};
+
+const unsupportedLink = (error: unknown): boolean =>
+  ['EXDEV', 'EPERM', 'EOPNOTSUPP', 'ENOTSUP'].includes(String(errorCode(error)));
+
+const waitForPublisher = (): Promise<void> =>
+  new Promise((resolve) => setTimeout(resolve, 5));
+
+const publishWithLock = async (
+  temporaryPath: string,
+  tokenPath: string,
+  token: string,
+): Promise<string> => {
+  const directory = path.dirname(tokenPath);
+  const lockPath = `${tokenPath}.publish-lock`;
+  for (let attempt = 0; attempt < 200; attempt += 1) {
+    try {
+      await mkdir(lockPath, { mode: 0o700 });
+    } catch (error) {
+      if (errorCode(error) !== 'EEXIST') throw error;
+      const winner = await readPersistedToken(tokenPath);
+      if (winner !== undefined) return winner;
+      await waitForPublisher();
+      continue;
+    }
+
+    try {
+      const winner = await readPersistedToken(tokenPath);
+      if (winner !== undefined) return winner;
+      await rename(temporaryPath, tokenPath);
+      await syncDirectory(directory);
+      return token;
+    } finally {
+      await rm(lockPath, { force: true, recursive: true });
+      await syncDirectory(directory);
+    }
+  }
+  throw new StartupError(
+    'TOKEN_PUBLISH_FAILED',
+    '访问凭证文件发布超时。',
+  );
+};
+
+export const loadOrCreateToken = async (
+  tokenPath: string,
+  options: TokenFileOptions = {},
+): Promise<string> => {
+  const directory = path.dirname(tokenPath);
+  await mkdir(directory, { recursive: true });
+  const existing = await readPersistedToken(tokenPath);
+  if (existing !== undefined) return existing;
+
+  const token = randomBytes(32).toString('hex');
+  const temporaryPath = path.join(
+    directory,
+    `.${path.basename(tokenPath)}.${process.pid}.${randomUUID()}.tmp`,
+  );
+  let handle: FileHandle | undefined;
+  try {
+    handle = await open(temporaryPath, 'wx', 0o600);
+    await (options.writeToken ??
+      ((target, contents) => target.writeFile(contents, 'utf8')))(
+      handle,
+      token,
+    );
+    await handle.sync();
+    await handle.close();
+    handle = undefined;
+
+    try {
+      await (options.linkFile ?? link)(temporaryPath, tokenPath);
+      await syncDirectory(directory);
+      return token;
+    } catch (error) {
+      if (errorCode(error) === 'EEXIST') {
+        const winner = await readPersistedToken(tokenPath);
+        if (winner !== undefined) {
+          await syncDirectory(directory);
+          return winner;
+        }
+        throw new StartupError(
+          'TOKEN_PUBLISH_FAILED',
+          '访问凭证文件发布失败。',
+        );
+      }
+      if (!unsupportedLink(error)) throw error;
+      return await publishWithLock(temporaryPath, tokenPath, token);
+    }
+  } finally {
+    if (handle !== undefined) await handle.close().catch(() => undefined);
+    await rm(temporaryPath, { force: true }).catch(() => undefined);
+    await syncDirectory(directory).catch(() => undefined);
+  }
 };
 
 export const createProductionDependencies = async (

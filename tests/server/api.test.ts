@@ -235,6 +235,46 @@ describe('skill manager API request perimeter', () => {
     expect(otherLocalApp.status).toBe(403);
     expect(otherLocalApp.body.error.code).toBe('INVALID_ORIGIN');
   });
+
+  it('applies no-store and browser security headers to API success and errors', async () => {
+    const app = createApp({
+      token: TEST_TOKEN,
+      roots: [],
+      scan: async () => makeSnapshot(),
+      store: await createTestStore(),
+    });
+
+    const success = await request(app)
+      .get('/api/health')
+      .set('Host', 'localhost:43127');
+    const failure = await request(app)
+      .post('/api/scan')
+      .set('Host', 'localhost:43127')
+      .send({});
+    const conditional = await request(app)
+      .get('/api/health')
+      .set('Host', 'localhost:43127')
+      .set('If-None-Match', '*');
+
+    for (const response of [success, failure, conditional]) {
+      expect(response.headers['cache-control']).toBe('no-store');
+      expect(response.headers['x-powered-by']).toBeUndefined();
+      expect(response.headers['referrer-policy']).toBe('no-referrer');
+      expect(response.headers['x-content-type-options']).toBe('nosniff');
+      expect(response.headers['content-security-policy']).toContain(
+        "script-src 'self'",
+      );
+      expect(response.headers['content-security-policy']).toContain(
+        "connect-src 'self'",
+      );
+      expect(response.headers['content-security-policy']).not.toContain(
+        "'unsafe-inline'",
+      );
+    }
+    expect(success.status).toBe(200);
+    expect(failure.status).toBe(403);
+    expect(conditional.status).toBe(304);
+  });
 });
 
 describe('skill manager scan composition', () => {
@@ -789,6 +829,92 @@ describe('static client delivery', () => {
     expect(index.text).not.toContain(token);
     expect(asset.status).toBe(200);
     expect(asset.text).toContain('globalThis.loaded = true');
+  });
+
+  it('serves token-bearing index HTML with no-store security policy and no validators', async () => {
+    const directory = await mkdtemp(path.join(os.tmpdir(), 'skill-client-'));
+    await writeFile(
+      path.join(directory, 'index.html'),
+      '<!doctype html><html><head></head><body>Client</body></html>',
+    );
+    const app = createApp({
+      token: TEST_TOKEN,
+      roots: [],
+      scan: async () => makeSnapshot(),
+      store: await createTestStore(),
+      staticClientPath: directory,
+    });
+
+    const index = await request(app)
+      .get('/')
+      .set('Host', 'localhost:43127');
+    const conditional = await request(app)
+      .get('/')
+      .set('Host', 'localhost:43127')
+      .set('If-None-Match', '*');
+
+    expect(index.status).toBe(200);
+    expect(conditional.status).toBe(304);
+    for (const response of [index, conditional]) {
+      expect(response.headers['cache-control']).toBe('no-store');
+      expect(response.headers.etag).toBeUndefined();
+      expect(response.headers['x-powered-by']).toBeUndefined();
+      expect(response.headers['referrer-policy']).toBe('no-referrer');
+      expect(response.headers['x-content-type-options']).toBe('nosniff');
+      expect(response.headers['content-security-policy']).toContain(
+        "default-src 'self'",
+      );
+      expect(response.headers['content-security-policy']).not.toContain(
+        "'unsafe-inline'",
+      );
+    }
+  });
+
+  it('returns a stable JSON 404 for an unknown API route', async () => {
+    const app = createApp({
+      token: TEST_TOKEN,
+      roots: [],
+      scan: async () => makeSnapshot(),
+      store: await createTestStore(),
+    });
+
+    const response = await request(app)
+      .get('/api/missing')
+      .set('Host', 'localhost:43127');
+
+    expect(response.status).toBe(404);
+    expect(response.type).toBe('application/json');
+    expect(response.headers['cache-control']).toBe('no-store');
+    expect(response.body.error).toEqual({
+      code: 'API_NOT_FOUND',
+      message: '未找到请求的 API。',
+    });
+  });
+
+  it('never serves a matching static file through the API namespace', async () => {
+    const directory = await mkdtemp(path.join(os.tmpdir(), 'skill-client-'));
+    await mkdir(path.join(directory, 'api'));
+    await writeFile(path.join(directory, 'index.html'), '<html>Client</html>');
+    await writeFile(
+      path.join(directory, 'api', 'leak'),
+      '<html>static secret</html>',
+    );
+    const app = createApp({
+      token: TEST_TOKEN,
+      roots: [],
+      scan: async () => makeSnapshot(),
+      store: await createTestStore(),
+      staticClientPath: directory,
+    });
+
+    const response = await request(app)
+      .get('/api/leak')
+      .set('Host', 'localhost:43127');
+
+    expect(response.status).toBe(404);
+    expect(response.type).toBe('application/json');
+    expect(response.body.error.code).toBe('API_NOT_FOUND');
+    expect(response.text).not.toContain('static secret');
   });
 
   it('does not serve files outside the configured static directory', async () => {

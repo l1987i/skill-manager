@@ -148,6 +148,22 @@ const unknownErrorCode = (error: unknown): unknown =>
     ? error.code
     : undefined;
 
+const CONTENT_SECURITY_POLICY = [
+  "default-src 'self'",
+  "script-src 'self'",
+  "style-src 'self'",
+  "connect-src 'self'",
+  "img-src 'self' data:",
+  "font-src 'self'",
+  "object-src 'none'",
+  "base-uri 'none'",
+  "frame-ancestors 'none'",
+  "form-action 'none'",
+].join('; ');
+
+const isApiPath = (requestPath: string): boolean =>
+  requestPath === '/api' || requestPath.startsWith('/api/');
+
 const bootstrapJson = (token: string): string =>
   JSON.stringify({ token })
     .replace(/</g, '\\u003c')
@@ -186,11 +202,23 @@ const mergeInventory = (
 
 export const createApp = (deps: AppDependencies): express.Express => {
   const app = express();
+  app.disable('x-powered-by');
+  app.disable('etag');
   const runScanner = deps.scan ?? scanRoots;
   const remoteAddress =
     deps.remoteAddress ?? ((request: Request) => request.socket.remoteAddress);
   let snapshot: ScanSnapshot | undefined;
   let scanInFlight: Promise<InventoryResponse> | undefined;
+
+  app.use((request, response, next) => {
+    response.set({
+      'Content-Security-Policy': CONTENT_SECURITY_POLICY,
+      'Referrer-Policy': 'no-referrer',
+      'X-Content-Type-Options': 'nosniff',
+    });
+    if (isApiPath(request.path)) response.set('Cache-Control', 'no-store');
+    next();
+  });
 
   app.use((request, response, next) => {
     if (!isLoopbackAddress(remoteAddress(request))) {
@@ -402,12 +430,21 @@ export const createApp = (deps: AppDependencies): express.Express => {
     },
   );
 
+  app.use('/api', (_request, response) => {
+    response
+      .status(404)
+      .json(errorBody('API_NOT_FOUND', '未找到请求的 API。'));
+  });
+
   if (deps.staticClientPath !== undefined) {
     const staticRoot = path.resolve(deps.staticClientPath);
     app.get('/', async (_request, response, next) => {
       try {
         const html = await readFile(path.join(staticRoot, 'index.html'), 'utf8');
-        response.type('html').send(injectBootstrap(html, deps.token));
+        response
+          .set('Cache-Control', 'no-store')
+          .type('html')
+          .send(injectBootstrap(html, deps.token));
       } catch (error) {
         if (unknownErrorCode(error) === 'ENOENT') {
           sendClientUnavailable(response);

@@ -1,4 +1,11 @@
-import { mkdir, readFile, stat, writeFile } from 'node:fs/promises';
+import {
+  chmod,
+  mkdir,
+  readFile,
+  readdir,
+  stat,
+  writeFile,
+} from 'node:fs/promises';
 import type { Server } from 'node:http';
 import { mkdtemp } from 'node:fs/promises';
 import os from 'node:os';
@@ -37,12 +44,87 @@ describe('manager token file', () => {
     const tokenPath = path.join(directory, 'auth-token');
 
     const created = await loadOrCreateToken(tokenPath);
+    await chmod(tokenPath, 0o644);
     const loaded = await loadOrCreateToken(tokenPath);
     const mode = (await stat(tokenPath)).mode & 0o777;
 
     expect(created).toMatch(/^[0-9a-f]{64}$/);
     expect(loaded).toBe(created);
+    expect(await readFile(tokenPath, 'utf8')).toBe(created);
     expect(mode).toBe(0o600);
+  });
+
+  it.each([
+    ['empty', ''],
+    ['one character', 'a'],
+    ['uppercase', 'A'.repeat(64)],
+    ['non-hex', 'g'.repeat(64)],
+    ['wrong length', 'a'.repeat(63)],
+    ['trailing newline', `${'a'.repeat(64)}\n`],
+  ])('rejects an invalid existing token: %s', async (_label, contents) => {
+    const directory = await mkdtemp(path.join(os.tmpdir(), 'skill-entry-'));
+    const tokenPath = path.join(directory, 'auth-token');
+    await writeFile(tokenPath, contents);
+
+    await expect(loadOrCreateToken(tokenPath)).rejects.toMatchObject({
+      name: 'StartupError',
+      code: 'INVALID_TOKEN',
+      message: '访问凭证文件格式无效。',
+    } satisfies Partial<StartupError>);
+    expect(await readFile(tokenPath, 'utf8')).toBe(contents);
+  });
+
+  it('cleans a partially written temporary token without exposing a final file', async () => {
+    const directory = await mkdtemp(path.join(os.tmpdir(), 'skill-entry-'));
+    const tokenPath = path.join(directory, 'auth-token');
+
+    await expect(
+      loadOrCreateToken(tokenPath, {
+        writeToken: async (handle, contents) => {
+          await handle.writeFile(contents.slice(0, 8), 'utf8');
+          throw new Error('injected partial write failure');
+        },
+      }),
+    ).rejects.toThrow('injected partial write failure');
+
+    await expect(readFile(tokenPath, 'utf8')).rejects.toMatchObject({
+      code: 'ENOENT',
+    });
+    expect(await readdir(directory)).toEqual([]);
+  });
+
+  it('returns one fully published token to concurrent creators', async () => {
+    const directory = await mkdtemp(path.join(os.tmpdir(), 'skill-entry-'));
+    const tokenPath = path.join(directory, 'auth-token');
+
+    const [first, second] = await Promise.all([
+      loadOrCreateToken(tokenPath),
+      loadOrCreateToken(tokenPath),
+    ]);
+
+    expect(first).toBe(second);
+    expect(first).toMatch(/^[0-9a-f]{64}$/);
+    expect(await readFile(tokenPath, 'utf8')).toBe(first);
+    expect((await stat(tokenPath)).mode & 0o777).toBe(0o600);
+    expect(await readdir(directory)).toEqual(['auth-token']);
+  });
+
+  it('uses the atomic lock-and-rename fallback when hard links are unavailable', async () => {
+    const directory = await mkdtemp(path.join(os.tmpdir(), 'skill-entry-'));
+    const tokenPath = path.join(directory, 'auth-token');
+    const linkFile = vi.fn(async () => Promise.reject(errno('ENOTSUP')));
+
+    const [first, second] = await Promise.all([
+      loadOrCreateToken(tokenPath, { linkFile }),
+      loadOrCreateToken(tokenPath, { linkFile }),
+    ]);
+
+    expect(linkFile).toHaveBeenCalled();
+    expect(first).toBe(second);
+    expect(first).toMatch(/^[0-9a-f]{64}$/);
+    expect(await readFile(tokenPath, 'utf8')).toBe(first);
+    expect((await stat(tokenPath)).mode & 0o777).toBe(0o600);
+    expect(await readdir(directory)).toEqual(['auth-token']);
   });
 });
 
