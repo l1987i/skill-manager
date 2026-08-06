@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { mkdir, open, readFile, rename, rm } from 'node:fs/promises';
+import { link, mkdir, open, readFile, rename, rm } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
 
 import type {
@@ -39,6 +39,7 @@ export interface UserStoreOptions {
     temporaryPath: string,
     dataPath: string,
   ) => void | Promise<void>;
+  syncDirectory?: (directory: string) => Promise<void>;
 }
 
 export class UserStore {
@@ -49,6 +50,7 @@ export class UserStore {
     temporaryPath: string,
     dataPath: string,
   ) => void | Promise<void>;
+  readonly #syncDirectory: (directory: string) => Promise<void>;
   #data: UserData | null = null;
   #mutationQueue: Promise<void> = Promise.resolve();
 
@@ -57,6 +59,7 @@ export class UserStore {
     this.#now = options.now ?? (() => new Date());
     this.#generateId = options.generateId ?? randomUUID;
     this.#beforeRename = options.beforeRename ?? (() => undefined);
+    this.#syncDirectory = options.syncDirectory ?? syncDirectory;
   }
 
   async load(): Promise<UserData> {
@@ -71,12 +74,12 @@ export class UserStore {
       const emptyData: UserData = {
         version: STORE_VERSION,
         categories: [],
-        skills: {},
+        skills: createSkillRecord(),
         updatedAt: now,
       };
       await this.#writeData(emptyData);
       this.#data = emptyData;
-      return structuredClone(emptyData);
+      return cloneUserData(emptyData);
     }
     let parsed: unknown;
     try {
@@ -87,7 +90,7 @@ export class UserStore {
       });
     }
     this.#data = validateUserData(parsed);
-    return structuredClone(this.#data);
+    return cloneUserData(this.#data);
   }
 
   async createCategory(name: string): Promise<Category> {
@@ -168,7 +171,12 @@ export class UserStore {
     return this.#mutate((data) => {
       validateSkillUpdate(data, skillId, patch);
       const now = this.#timestamp();
-      const state = data.skills[skillId] ?? createSkillState(skillId, now);
+      const state = Object.hasOwn(data.skills, skillId)
+        ? data.skills[skillId]
+        : createSkillState(skillId, now);
+      if (state === undefined) {
+        throw new StoreError('INVALID_DATA', `Missing skill state: ${skillId}`);
+      }
       if (patch.favorite !== undefined) state.favorite = patch.favorite;
       if (patch.categoryId !== undefined) state.categoryId = patch.categoryId;
       if (patch.note !== undefined) state.note = normalizeLineEndings(patch.note);
@@ -223,7 +231,9 @@ export class UserStore {
 
       const seen = new Set(seenIds);
       for (const skillId of seen) {
-        const existing = data.skills[skillId];
+        const existing = Object.hasOwn(data.skills, skillId)
+          ? data.skills[skillId]
+          : undefined;
         if (existing === undefined) {
           data.skills[skillId] = createSkillState(skillId, now);
         } else {
@@ -279,7 +289,7 @@ export class UserStore {
 
   #mutate<Result>(mutation: (data: UserData) => Result): Promise<Result> {
     const run = async (): Promise<Result> => {
-      const draft = structuredClone(this.#loadedData());
+      const draft = cloneUserData(this.#loadedData());
       const result = mutation(draft);
       await this.#writeData(draft);
       this.#data = draft;
@@ -295,11 +305,18 @@ export class UserStore {
 
   async #writeData(data: UserData): Promise<void> {
     const directory = dirname(this.#dataPath);
+    const transactionId = `${process.pid}-${randomUUID()}`;
     const temporaryPath = join(
       directory,
-      `.${basename(this.#dataPath)}.skill-manager-${process.pid}-${randomUUID()}.tmp`,
+      `.${basename(this.#dataPath)}.skill-manager-${transactionId}.tmp`,
+    );
+    const backupPath = join(
+      directory,
+      `.${basename(this.#dataPath)}.skill-manager-${transactionId}.backup`,
     );
     let handle: Awaited<ReturnType<typeof open>> | null = null;
+    let backupCreated = false;
+    let preserveBackup = false;
     try {
       await mkdir(directory, { recursive: true });
       handle = await open(temporaryPath, 'wx', 0o600);
@@ -308,9 +325,64 @@ export class UserStore {
       await handle.close();
       handle = null;
       await this.#beforeRename(temporaryPath, this.#dataPath);
+      try {
+        await link(this.#dataPath, backupPath);
+        backupCreated = true;
+      } catch (error) {
+        if (!isMissingFile(error)) throw error;
+      }
       await rename(temporaryPath, this.#dataPath);
-      await syncDirectory(directory);
+      try {
+        await this.#syncDirectory(directory);
+      } catch (error) {
+        try {
+          if (backupCreated) {
+            await rename(backupPath, this.#dataPath);
+            backupCreated = false;
+          } else {
+            await rm(this.#dataPath, { force: true });
+          }
+          await this.#syncDirectory(directory);
+        } catch (rollbackError) {
+          preserveBackup = backupCreated;
+          throw new StoreError(
+            'PERSISTENCE_ERROR',
+            'Could not roll back user data after a durability failure',
+            { cause: new AggregateError([error, rollbackError]) },
+          );
+        }
+        throw new StoreError(
+          'PERSISTENCE_ERROR',
+          'Could not durably persist user data; the prior file was restored',
+          { cause: error },
+        );
+      }
+      if (backupCreated) {
+        try {
+          await rm(backupPath);
+          backupCreated = false;
+        } catch (error) {
+          try {
+            await rename(backupPath, this.#dataPath);
+            backupCreated = false;
+            await this.#syncDirectory(directory);
+          } catch (rollbackError) {
+            preserveBackup = backupCreated;
+            throw new StoreError(
+              'PERSISTENCE_ERROR',
+              'Could not roll back user data after backup cleanup failed',
+              { cause: new AggregateError([error, rollbackError]) },
+            );
+          }
+          throw new StoreError(
+            'PERSISTENCE_ERROR',
+            'Could not clean up the transaction backup; the prior file was restored',
+            { cause: error },
+          );
+        }
+      }
     } catch (error) {
+      if (error instanceof StoreError) throw error;
       throw new StoreError('PERSISTENCE_ERROR', 'Could not persist user data', {
         cause: error,
       });
@@ -319,6 +391,9 @@ export class UserStore {
         await handle.close().catch(() => undefined);
       }
       await rm(temporaryPath, { force: true }).catch(() => undefined);
+      if (backupCreated && !preserveBackup) {
+        await rm(backupPath, { force: true }).catch(() => undefined);
+      }
     }
   }
 }
@@ -328,7 +403,7 @@ function isMissingFile(error: unknown): error is NodeJS.ErrnoException {
 }
 
 function categoryNameKey(name: string): string {
-  return name.normalize('NFKC').toLocaleLowerCase('und');
+  return name.normalize('NFKC').toUpperCase().toLowerCase();
 }
 
 function normalizeLineEndings(value: string): string {
@@ -345,6 +420,23 @@ function createSkillState(skillId: string, now: string): UserSkillState {
     firstSeenAt: now,
     lastSeenAt: now,
     missingSince: null,
+  };
+}
+
+function createSkillRecord(): Record<string, UserSkillState> {
+  return Object.create(null) as Record<string, UserSkillState>;
+}
+
+function cloneUserData(data: UserData): UserData {
+  const skills = createSkillRecord();
+  for (const [skillId, state] of Object.entries(data.skills)) {
+    skills[skillId] = structuredClone(state);
+  }
+  return {
+    version: data.version,
+    categories: structuredClone(data.categories),
+    skills,
+    updatedAt: data.updatedAt,
   };
 }
 
@@ -437,6 +529,9 @@ function validateUserData(value: unknown): UserData {
     if (!isRecord(candidate)) throw invalidData('Invalid category record');
     assertNonEmptyString(candidate.id, 'category.id');
     assertNonEmptyString(candidate.name, 'category.name');
+    if (candidate.name !== candidate.name.trim()) {
+      throw invalidData('category.name must not have surrounding whitespace');
+    }
     assertTimestamp(candidate.createdAt, 'category.createdAt');
     assertTimestamp(candidate.updatedAt, 'category.updatedAt');
     if (categoryIds.has(candidate.id)) {
@@ -456,7 +551,7 @@ function validateUserData(value: unknown): UserData {
     });
   }
 
-  const skills: Record<string, UserSkillState> = {};
+  const skills = createSkillRecord();
   for (const [skillId, candidate] of Object.entries(value.skills)) {
     if (!isRecord(candidate)) {
       throw invalidData(`Invalid skill record: ${skillId}`);

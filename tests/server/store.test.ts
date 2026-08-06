@@ -180,6 +180,53 @@ describe('UserStore', () => {
     });
   });
 
+  it('persists prototype-named skill and category IDs as own keys', async () => {
+    const dataPath = await temporaryStorePath();
+    const now = new Date('2026-08-07T10:00:00.000Z');
+    const store = new UserStore(dataPath, {
+      now: () => now,
+      generateId: () => '__proto__',
+    });
+    await store.load();
+    const category = await store.createCategory('Prototype-safe');
+
+    for (const skillId of ['__proto__', 'constructor', 'toString']) {
+      const state = await store.updateSkill(skillId, {
+        favorite: true,
+        categoryId: category.id,
+        note: `note:${skillId}`,
+      });
+      expect(state).toEqual({
+        skillId,
+        favorite: true,
+        categoryId: '__proto__',
+        note: `note:${skillId}`,
+        updatedAt: '2026-08-07T10:00:00.000Z',
+        firstSeenAt: '2026-08-07T10:00:00.000Z',
+        lastSeenAt: '2026-08-07T10:00:00.000Z',
+        missingSince: null,
+      });
+    }
+
+    const persisted = JSON.parse(await readFile(dataPath, 'utf8')) as {
+      skills: Record<string, unknown>;
+    };
+    for (const skillId of ['__proto__', 'constructor', 'toString']) {
+      expect(Object.hasOwn(persisted.skills, skillId)).toBe(true);
+    }
+
+    const reloaded = await new UserStore(dataPath).load();
+    for (const skillId of ['__proto__', 'constructor', 'toString']) {
+      expect(Object.hasOwn(reloaded.skills, skillId)).toBe(true);
+      expect(reloaded.skills[skillId]).toMatchObject({
+        skillId,
+        favorite: true,
+        categoryId: '__proto__',
+        note: `note:${skillId}`,
+      });
+    }
+  });
+
   it('validates skill IDs, patch values, note length, and category references', async () => {
     const dataPath = await temporaryStorePath();
     const store = new UserStore(dataPath);
@@ -252,6 +299,51 @@ describe('UserStore', () => {
     await writeFile(dataPath, contents);
 
     await expect(new UserStore(dataPath).load()).rejects.toMatchObject({ code });
+    expect(await readFile(dataPath, 'utf8')).toBe(contents);
+  });
+
+  it.each([
+    [
+      'leading or trailing whitespace',
+      [
+        {
+          id: 'spaced',
+          name: ' Product ',
+          createdAt: '2026-08-07T10:00:00.000Z',
+          updatedAt: '2026-08-07T10:00:00.000Z',
+        },
+      ],
+    ],
+    [
+      'Unicode case-fold duplicates',
+      [
+        {
+          id: 'one',
+          name: 'Straße',
+          createdAt: '2026-08-07T10:00:00.000Z',
+          updatedAt: '2026-08-07T10:00:00.000Z',
+        },
+        {
+          id: 'two',
+          name: 'STRASSE',
+          createdAt: '2026-08-07T10:00:00.000Z',
+          updatedAt: '2026-08-07T10:00:00.000Z',
+        },
+      ],
+    ],
+  ])('rejects persisted category names with %s', async (_label, categories) => {
+    const dataPath = await temporaryStorePath();
+    const contents = JSON.stringify({
+      version: 1,
+      categories,
+      skills: {},
+      updatedAt: '2026-08-07T10:00:00.000Z',
+    });
+    await writeFile(dataPath, contents);
+
+    await expect(new UserStore(dataPath).load()).rejects.toMatchObject({
+      code: 'INVALID_DATA',
+    });
     expect(await readFile(dataPath, 'utf8')).toBe(contents);
   });
 
@@ -345,6 +437,57 @@ describe('UserStore', () => {
       'Existing',
       'Accepted',
     ]);
+  });
+
+  it('rolls back the prior file when directory fsync fails after rename', async () => {
+    const dataPath = await temporaryStorePath();
+    const initial = new UserStore(dataPath, { generateId: () => 'existing' });
+    await initial.load();
+    await initial.createCategory('Existing');
+    const priorContents = await readFile(dataPath, 'utf8');
+
+    let syncCalls = 0;
+    const ids = ['rejected', 'accepted'];
+    const store = new UserStore(dataPath, {
+      generateId: () => ids.shift() ?? 'unexpected',
+      syncDirectory: async () => {
+        syncCalls += 1;
+        if (syncCalls === 1) throw new Error('injected directory fsync failure');
+      },
+    });
+    await store.load();
+
+    await expect(store.createCategory('Rejected')).rejects.toMatchObject({
+      code: 'PERSISTENCE_ERROR',
+    });
+    expect(await readFile(dataPath, 'utf8')).toBe(priorContents);
+    expect(await readdir(join(dataPath, '..'))).toEqual(['user-data.json']);
+
+    await store.createCategory('Accepted');
+    const reloaded = await new UserStore(dataPath).load();
+    expect(reloaded.categories.map(({ name }) => name)).toEqual([
+      'Existing',
+      'Accepted',
+    ]);
+  });
+
+  it('removes a first-write target when its directory fsync fails', async () => {
+    const dataPath = await temporaryStorePath();
+    let syncCalls = 0;
+    const store = new UserStore(dataPath, {
+      syncDirectory: async () => {
+        syncCalls += 1;
+        if (syncCalls === 1) throw new Error('injected directory fsync failure');
+      },
+    });
+
+    await expect(store.load()).rejects.toMatchObject({
+      code: 'PERSISTENCE_ERROR',
+    });
+    await expect(readFile(dataPath, 'utf8')).rejects.toMatchObject({
+      code: 'ENOENT',
+    });
+    expect(await readdir(join(dataPath, '..'))).toEqual([]);
   });
 
   it('serializes concurrent mutations so persistence cannot lose an update', async () => {
