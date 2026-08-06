@@ -30,8 +30,29 @@ const initialPreferences = (): InventoryPreferences => {
   return loadPreferences(window.localStorage);
 };
 
+const NARROW_DETAIL_QUERY = '(max-width: 949px)';
+
+const useNarrowDetail = (): boolean => {
+  const [narrow, setNarrow] = useState(
+    () =>
+      typeof window !== 'undefined' &&
+      typeof window.matchMedia === 'function' &&
+      window.matchMedia(NARROW_DETAIL_QUERY).matches,
+  );
+  useEffect(() => {
+    if (typeof window.matchMedia !== 'function') return;
+    const media = window.matchMedia(NARROW_DETAIL_QUERY);
+    const update = (): void => setNarrow(media.matches);
+    update();
+    media.addEventListener('change', update);
+    return () => media.removeEventListener('change', update);
+  }, []);
+  return narrow;
+};
+
 export const App = ({ api }: AppProps) => {
   const managerApi = useMemo(() => api ?? createBrowserApi(document), [api]);
+  const narrowDetail = useNarrowDetail();
   const [inventory, setInventory] = useState<InventoryResponse | null>(null);
   const [preferences, setPreferences] = useState(initialPreferences);
   const [query, setQuery] = useState('');
@@ -148,6 +169,17 @@ export const App = ({ api }: AppProps) => {
   );
   const selectedSkill =
     inventory?.skills.find(({ id }) => id === selectedSkillId) ?? null;
+  const skillMutationPending =
+    favoritePendingId !== null || savePendingId !== null;
+  const rescanBlockedReason = categoryBusy
+    ? '请等待分类修改完成后再扫描'
+    : skillMutationPending
+      ? '请等待当前技能修改完成后再扫描'
+      : detailDirty
+        ? '请先保存或取消当前修改后再扫描'
+        : categoryDialogOpen
+          ? '请完成或关闭分类管理后再扫描'
+          : '';
 
   const patchSkill = useCallback(
     (skillId: string, patch: UpdateSkillStateRequest): void => {
@@ -205,6 +237,7 @@ export const App = ({ api }: AppProps) => {
     if (
       selectedSkill === null ||
       activeFavorite.current !== null ||
+      scanning ||
       categoryDialogOpen ||
       activeCategoryMutation.current !== null
     ) {
@@ -260,6 +293,7 @@ export const App = ({ api }: AppProps) => {
     if (
       selectedSkill === null ||
       activeSave.current !== null ||
+      scanning ||
       categoryDialogOpen ||
       activeCategoryMutation.current !== null
     ) {
@@ -316,7 +350,7 @@ export const App = ({ api }: AppProps) => {
     request: () => Promise<T>,
     apply: (result: T) => void,
   ): Promise<boolean> => {
-    if (activeCategoryMutation.current !== null) return false;
+    if (activeCategoryMutation.current !== null || scanning) return false;
     const generation = apiGeneration.current;
     const mutationId = nextMutationId.current + 1;
     nextMutationId.current = mutationId;
@@ -425,12 +459,22 @@ export const App = ({ api }: AppProps) => {
     );
 
   const closeCategoryDialog = (): void => {
+    if (categoryBusy) return;
     setCategoryDialogOpen(false);
     setCategoryError('');
     window.setTimeout(() => categoryOpener.current?.focus(), 0);
   };
 
   const openCategoryDialog = (): void => {
+    if (scanning) {
+      if (selectedSkillId !== null) {
+        setDetailError({
+          skillId: selectedSkillId,
+          message: '请等待扫描完成',
+        });
+      }
+      return;
+    }
     if (
       activeSave.current !== null ||
       activeFavorite.current !== null
@@ -485,7 +529,7 @@ export const App = ({ api }: AppProps) => {
   };
 
   const rescan = async (): Promise<void> => {
-    if (activeScan.current !== null) return;
+    if (activeScan.current !== null || rescanBlockedReason.length > 0) return;
     const generation = apiGeneration.current;
     const scanId = nextScanId.current + 1;
     nextScanId.current = scanId;
@@ -590,6 +634,7 @@ export const App = ({ api }: AppProps) => {
             ref={categoryOpener}
             className="manage-categories-button"
             type="button"
+            disabled={scanning}
             onClick={openCategoryDialog}
           >
             <FolderCog aria-hidden="true" size={16} />
@@ -631,6 +676,7 @@ export const App = ({ api }: AppProps) => {
               setPreferences((current) => ({ ...current, health }))
             }
             scanning={scanning}
+            rescanBlockedReason={rescanBlockedReason}
             onRescan={() => void rescan()}
           />
           {visibleWarnings.length > 0 && (
@@ -678,6 +724,8 @@ export const App = ({ api }: AppProps) => {
               categories={inventory.categories}
               favoritePending={favoritePendingId === selectedSkill.id}
               savePending={savePendingId === selectedSkill.id}
+              writeBlocked={scanning}
+              modal={narrowDetail}
               error={
                 detailError?.skillId === selectedSkill.id
                   ? detailError.message

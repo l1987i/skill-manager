@@ -43,11 +43,11 @@ export const CategoryDialog = ({
 
   useEffect(() => {
     const onDocumentKeyDown = (event: globalThis.KeyboardEvent): void => {
-      if (event.key === 'Escape' && deleteId === null) onClose();
+      if (event.key === 'Escape' && !busy && deleteId === null) onClose();
     };
     document.addEventListener('keydown', onDocumentKeyDown);
     return () => document.removeEventListener('keydown', onDocumentKeyDown);
-  }, [deleteId, onClose]);
+  }, [busy, deleteId, onClose]);
 
   const trapFocus = (event: KeyboardEvent<HTMLDivElement>): void => {
     if (event.key !== 'Tab') return;
@@ -78,7 +78,14 @@ export const CategoryDialog = ({
   };
 
   return (
-    <div className="modal-backdrop">
+    <div
+      className="modal-backdrop"
+      onClick={(event) => {
+        if (event.target === event.currentTarget && !busy && deleteId === null) {
+          onClose();
+        }
+      }}
+    >
       <div
         ref={dialogRef}
         className="category-dialog"
@@ -94,7 +101,7 @@ export const CategoryDialog = ({
             type="button"
             aria-label="关闭分类管理"
             title="关闭"
-            disabled={deleteId !== null}
+            disabled={busy || deleteId !== null}
             onClick={onClose}
           >
             <X aria-hidden="true" size={18} />

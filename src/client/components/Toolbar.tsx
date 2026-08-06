@@ -13,6 +13,7 @@ export interface ToolbarProps {
   health: readonly HealthFilter[];
   onHealthChange: (health: HealthFilter[]) => void;
   scanning: boolean;
+  rescanBlockedReason: string;
   onRescan: () => void;
 }
 
@@ -26,6 +27,7 @@ export const Toolbar = ({
   health,
   onHealthChange,
   scanning,
+  rescanBlockedReason,
   onRescan,
 }: ToolbarProps) => (
   <div className="toolbar">
@@ -78,14 +80,27 @@ export const Toolbar = ({
     <button
       type="button"
       className="rescan-button"
-      aria-label="重新扫描"
-      title="重新扫描"
-      disabled={scanning}
+      aria-label={scanning ? '正在扫描技能' : '重新扫描'}
+      aria-describedby={
+        rescanBlockedReason.length > 0 ? 'inventory-write-status' : undefined
+      }
+      title={rescanBlockedReason || '重新扫描'}
+      disabled={scanning || rescanBlockedReason.length > 0}
       onClick={onRescan}
     >
       <RefreshCw aria-hidden="true" size={17} />
       <span>{scanning ? '扫描中' : '重新扫描'}</span>
     </button>
+    {rescanBlockedReason.length > 0 && (
+      <p
+        id="inventory-write-status"
+        className="inventory-write-status sr-only"
+        role="status"
+        aria-label="库存写入状态"
+      >
+        {rescanBlockedReason}
+      </p>
+    )}
     <div className="segmented-control" role="group" aria-label="视图方式">
       <button
         type="button"

@@ -1,5 +1,10 @@
 import { Copy, Star, X } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import {
+  useEffect,
+  useRef,
+  useState,
+  type KeyboardEvent,
+} from 'react';
 
 import type {
   Category,
@@ -14,6 +19,8 @@ export interface DetailPanelProps {
   categories: readonly Category[];
   favoritePending: boolean;
   savePending: boolean;
+  writeBlocked: boolean;
+  modal: boolean;
   error: string;
   onClose: () => void;
   onFavorite: () => void;
@@ -34,12 +41,16 @@ export const DetailPanel = ({
   categories,
   favoritePending,
   savePending,
+  writeBlocked,
+  modal,
   error,
   onClose,
   onFavorite,
   onSave,
   onDirtyChange,
 }: DetailPanelProps) => {
+  const panelRef = useRef<HTMLElement>(null);
+  const closeRef = useRef<HTMLButtonElement>(null);
   const [categoryId, setCategoryId] = useState(skill.categoryId ?? '');
   const [note, setNote] = useState(skill.note);
   const [copyState, setCopyState] = useState<'idle' | 'success' | 'error'>(
@@ -65,6 +76,10 @@ export const DetailPanel = ({
     },
     [],
   );
+
+  useEffect(() => {
+    if (modal) closeRef.current?.focus();
+  }, [modal, skill.id]);
 
   const dirty = categoryId !== (skill.categoryId ?? '') || note !== skill.note;
   const noteTooLong = note.length > MAX_NOTE_LENGTH;
@@ -94,15 +109,41 @@ export const DetailPanel = ({
       setCopyState('error');
     }
   };
+  const trapFocus = (event: KeyboardEvent<HTMLElement>): void => {
+    if (!modal || event.key !== 'Tab') return;
+    const focusable = [
+      ...(panelRef.current?.querySelectorAll<HTMLElement>(
+        'button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"])',
+      ) ?? []),
+    ];
+    if (focusable.length === 0) return;
+    const first = focusable[0]!;
+    const last = focusable.at(-1)!;
+    if (!event.shiftKey && document.activeElement === last) {
+      event.preventDefault();
+      first.focus();
+    } else if (event.shiftKey && document.activeElement === first) {
+      event.preventDefault();
+      last.focus();
+    }
+  };
 
   return (
-    <aside className="detail-panel" aria-label={`${skill.title} 详情`}>
+    <aside
+      ref={panelRef}
+      className="detail-panel"
+      aria-label={`${skill.title} 详情`}
+      role={modal ? 'dialog' : undefined}
+      aria-modal={modal ? 'true' : undefined}
+      onKeyDown={trapFocus}
+    >
       <header className="detail-header">
         <div>
           <h2>{skill.title}</h2>
           <p className="canonical-name">{skill.canonicalName}</p>
         </div>
         <button
+          ref={closeRef}
           className="icon-button detail-close"
           type="button"
           onClick={onClose}
@@ -119,7 +160,7 @@ export const DetailPanel = ({
           type="button"
           aria-label={`${skill.favorite ? '取消收藏' : '收藏'} ${skill.title}`}
           aria-pressed={skill.favorite}
-          disabled={favoritePending}
+          disabled={favoritePending || writeBlocked}
           onClick={onFavorite}
         >
           <Star
@@ -207,7 +248,7 @@ export const DetailPanel = ({
           <select
             aria-label="分类"
             value={categoryId}
-            disabled={savePending}
+            disabled={savePending || writeBlocked}
             onChange={(event) => setCategoryId(event.target.value)}
           >
             <option value="">未分类</option>
@@ -224,7 +265,7 @@ export const DetailPanel = ({
             aria-label="备注"
             value={note}
             maxLength={MAX_NOTE_LENGTH}
-            disabled={savePending}
+            disabled={savePending || writeBlocked}
             onChange={(event) => setNote(event.target.value)}
           />
         </label>
@@ -234,12 +275,16 @@ export const DetailPanel = ({
           </p>
         )}
         <div className="form-actions">
-          <button type="button" disabled={!dirty || savePending} onClick={reset}>
+          <button
+            type="button"
+            disabled={!dirty || savePending || writeBlocked}
+            onClick={reset}
+          >
             取消
           </button>
           <button
             type="submit"
-            disabled={!dirty || savePending || noteTooLong}
+            disabled={!dirty || savePending || writeBlocked || noteTooLong}
           >
             保存
           </button>
