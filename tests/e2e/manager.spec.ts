@@ -13,6 +13,8 @@ import {
 } from './fixture.js';
 
 const sharedTitle = 'Shared Workflow Studio';
+const longTitle =
+  'Layout Verification Title With A Very Long Name That Must Truncate Without Moving Controls';
 
 const expectNonblankLayout = async (page: Page): Promise<void> => {
   const state = await page.evaluate(() => ({
@@ -48,6 +50,107 @@ const expectNoOverlap = async (left: Locator, right: Locator): Promise<void> => 
   expect(leftBox).not.toBeNull();
   expect(rightBox).not.toBeNull();
   expect(boxesOverlap(leftBox!, rightBox!)).toBe(false);
+};
+
+const expectBoxWithin = async (
+  inner: Locator,
+  outer: Locator,
+  viewport: { width: number; height: number },
+): Promise<void> => {
+  const [innerBox, outerBox] = await Promise.all([
+    inner.boundingBox(),
+    outer.boundingBox(),
+  ]);
+  expect(innerBox).not.toBeNull();
+  expect(outerBox).not.toBeNull();
+  expect(innerBox!.x).toBeGreaterThanOrEqual(outerBox!.x - 1);
+  expect(innerBox!.y).toBeGreaterThanOrEqual(outerBox!.y - 1);
+  expect(innerBox!.x + innerBox!.width).toBeLessThanOrEqual(
+    outerBox!.x + outerBox!.width + 1,
+  );
+  expect(innerBox!.y + innerBox!.height).toBeLessThanOrEqual(
+    outerBox!.y + outerBox!.height + 1,
+  );
+  expect(innerBox!.x).toBeGreaterThanOrEqual(0);
+  expect(innerBox!.y).toBeGreaterThanOrEqual(0);
+  expect(innerBox!.x + innerBox!.width).toBeLessThanOrEqual(viewport.width);
+  expect(innerBox!.y + innerBox!.height).toBeLessThanOrEqual(viewport.height);
+};
+
+const expectLongListRowLayout = async (
+  page: Page,
+  viewport: { width: number; height: number },
+): Promise<void> => {
+  await page.setViewportSize(viewport);
+  const search = page.getByRole('searchbox', { name: '搜索技能' });
+  await search.fill('longest-prompt-search');
+  const rowButton = page.getByRole('button', { name: longTitle, exact: true });
+  const row = page.locator('.skill-row').filter({ has: rowButton });
+  await expect(row).toHaveCount(1);
+  await row.evaluate((element) => element.scrollIntoView({ block: 'center' }));
+  await expectVisibleBox(row);
+  await expectBoxWithin(row, row, viewport);
+  await expectNonblankLayout(page);
+
+  const fields = [
+    row.locator('.source-badges'),
+    row.locator('h2'),
+    row.locator('.skill-description'),
+    row.locator('.prompt-preview'),
+    row.locator('.skill-state-icons'),
+  ];
+  for (const field of fields) await expectBoxWithin(field, row, viewport);
+  for (let index = 0; index < fields.length; index += 1) {
+    for (let other = index + 1; other < fields.length; other += 1) {
+      await expectNoOverlap(fields[index]!, fields[other]!);
+    }
+  }
+
+  const textLayout = await row.evaluate((element) => {
+    const title = element.querySelector<HTMLElement>('h2')!;
+    const description = element.querySelector<HTMLElement>(
+      '.skill-description',
+    )!;
+    const prompt = element.querySelector<HTMLElement>('.prompt-preview')!;
+    return {
+      title: {
+        clipped: title.scrollWidth > title.clientWidth,
+        overflow: getComputedStyle(title).overflow,
+        textOverflow: getComputedStyle(title).textOverflow,
+        whiteSpace: getComputedStyle(title).whiteSpace,
+      },
+      description: {
+        clipped: description.scrollWidth > description.clientWidth,
+        overflow: getComputedStyle(description).overflow,
+        textOverflow: getComputedStyle(description).textOverflow,
+        whiteSpace: getComputedStyle(description).whiteSpace,
+      },
+      prompt: {
+        clipped: prompt.scrollHeight > prompt.clientHeight,
+        overflow: getComputedStyle(prompt).overflow,
+        lineClamp: getComputedStyle(prompt).webkitLineClamp,
+        wraps: getComputedStyle(prompt).overflowWrap,
+      },
+    };
+  });
+  expect(textLayout.title).toEqual({
+    clipped: true,
+    overflow: 'hidden',
+    textOverflow: 'ellipsis',
+    whiteSpace: 'nowrap',
+  });
+  expect(textLayout.description).toEqual({
+    clipped: true,
+    overflow: 'hidden',
+    textOverflow: 'ellipsis',
+    whiteSpace: 'nowrap',
+  });
+  expect(textLayout.prompt).toEqual({
+    clipped: true,
+    overflow: 'hidden',
+    lineClamp: '2',
+    wraps: 'anywhere',
+  });
 };
 
 const screenshot = (name: string): string =>
@@ -222,9 +325,18 @@ test.describe.serial('Skill Manager real browser workflow', () => {
   test('keeps list placement stable across the 950/949 detail transition', async ({
     page,
   }) => {
-    await page.setViewportSize({ width: 950, height: 900 });
+    await page.setViewportSize({ width: 1100, height: 900 });
     await page.goto('/');
     await page.getByRole('button', { name: '列表视图' }).click();
+    await expect(page.getByRole('button', { name: '列表视图' })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    );
+    await expectLongListRowLayout(page, { width: 1100, height: 900 });
+    await expectLongListRowLayout(page, { width: 641, height: 900 });
+
+    await page.setViewportSize({ width: 950, height: 900 });
+    await page.getByRole('searchbox', { name: '搜索技能' }).fill('');
     const firstRow = page.locator('.skill-row').first();
     await expectVisibleBox(firstRow);
 

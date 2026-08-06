@@ -142,18 +142,36 @@ export const assertSourceSnapshotUnchanged = (
   }
 };
 
+interface SourceAggregate {
+  roots: number;
+  skills: number;
+  warnings: number;
+}
+
+export const formatSmokeSummary = (
+  sourceCounts: ReadonlyMap<string, SourceAggregate>,
+  duplicateCount: number,
+  warningCount: number,
+): string[] => [
+  ...[...sourceCounts]
+    .sort(([left], [right]) => left.localeCompare(right))
+    .map(
+      ([kind, count]) =>
+        `${kind}: roots=${count.roots} skills=${count.skills} warnings=${count.warnings}`,
+    ),
+  `duplicates=${duplicateCount}`,
+  `warnings=${warningCount}`,
+  'Skill source files unchanged',
+];
+
 export const runSmokeScan = async (): Promise<void> => {
-  const startedAt = performance.now();
   const config = await loadConfig();
   const before = await snapshotSkillSourceFiles(config.roots);
   const scan = await scanRoots(config.roots);
   const after = await snapshotSkillSourceFiles(config.roots);
   assertSourceSnapshotUnchanged(before, after);
 
-  const sourceCounts = new Map<
-    string,
-    { roots: number; skills: number; warnings: number }
-  >();
+  const sourceCounts = new Map<string, SourceAggregate>();
   for (const root of scan.roots) {
     const count = sourceCounts.get(root.kind) ?? {
       roots: 0,
@@ -165,21 +183,17 @@ export const runSmokeScan = async (): Promise<void> => {
     count.warnings += root.warnings.length;
     sourceCounts.set(root.kind, count);
   }
-  for (const [kind, count] of [...sourceCounts].sort(([left], [right]) =>
-    left.localeCompare(right),
-  )) {
-    console.log(
-      `${kind}: roots=${count.roots} skills=${count.skills} warnings=${count.warnings}`,
-    );
+  const lines = formatSmokeSummary(
+    sourceCounts,
+    scan.skills.filter((skill) => skill.sources.length > 1).length,
+    config.warnings.length +
+      scan.warnings.length +
+      before.warningCount +
+      after.warningCount,
+  );
+  for (const line of lines) {
+    console.log(line);
   }
-  console.log(
-    `duplicates=${scan.skills.filter((skill) => skill.sources.length > 1).length}`,
-  );
-  console.log(
-    `warnings=${config.warnings.length + scan.warnings.length + before.warningCount + after.warningCount}`,
-  );
-  console.log(`elapsed_ms=${Math.round(performance.now() - startedAt)}`);
-  console.log('Skill source files unchanged');
 };
 
 const startedDirectly =
