@@ -118,6 +118,7 @@ export const filterSkills = (
         : (filters.categoryNames?.[skill.categoryId] ?? '');
     return normalizeText(
       [
+        skill.canonicalName,
         skill.title,
         skill.description,
         skill.prompt.text,
@@ -160,6 +161,32 @@ export const deriveInventoryCounts = (
   }
 
   return counts;
+};
+
+export const deriveFacetCounts = (
+  skills: readonly SkillRecord[],
+  categories: readonly Category[],
+  filters: InventoryFilters,
+): InventoryCounts => {
+  const collectionCounts = deriveInventoryCounts(
+    filterSkills(skills, { ...filters, collection: { kind: 'all' } }),
+    categories,
+  );
+  const sourceCounts = deriveInventoryCounts(
+    filterSkills(skills, { ...filters, sources: [] }),
+    categories,
+  );
+  const healthCounts = deriveInventoryCounts(
+    filterSkills(skills, { ...filters, health: [] }),
+    categories,
+  );
+
+  return {
+    ...collectionCounts,
+    sources: sourceCounts.sources,
+    healthy: healthCounts.healthy,
+    warning: healthCounts.warning,
+  };
 };
 
 const isSourceKind = (value: unknown): value is SourceKind =>

@@ -1,4 +1,5 @@
 import {
+  act,
   fireEvent,
   render,
   screen,
@@ -73,6 +74,40 @@ describe('App inventory', () => {
     expect(screen.getByRole('combobox', { name: '工具栏状态筛选' })).toBeInTheDocument();
   });
 
+  it('updates navigation and facet counts from the active filters', async () => {
+    render(<App api={createFakeApi()} />);
+    await screen.findByText('PM Make');
+
+    fireEvent.change(screen.getByRole('searchbox', { name: '搜索技能' }), {
+      target: { value: 'Skill Review' },
+    });
+    expect(screen.getByRole('button', { name: '全部技能，1 项' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '收藏，0 项' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '未分类，1 项' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '产品策划，0 项' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Codex，0 项' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Agents，1 项' })).toBeInTheDocument();
+
+    fireEvent.change(screen.getByRole('searchbox', { name: '搜索技能' }), {
+      target: { value: '' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Agents，1 项' }));
+    expect(screen.getByRole('button', { name: '全部技能，1 项' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '收藏，0 项' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '产品策划，0 项' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Codex，1 项' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Agents，1 项' })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Agents，1 项' }));
+    fireEvent.click(screen.getByRole('button', { name: '有警告，1 项' }));
+    expect(screen.getByRole('button', { name: '全部技能，1 项' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '未分类，1 项' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Codex，0 项' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Agents，1 项' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '正常，1 项' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '有警告，1 项' })).toBeInTheDocument();
+  });
+
   it('shows source badges, favorite and warning states, and compact scan warnings', async () => {
     const inventory = makeClientInventory({
       scan: {
@@ -96,8 +131,52 @@ describe('App inventory', () => {
     expect(within(results).getByText('Agents')).toBeInTheDocument();
     expect(screen.getByLabelText('PM Make 已收藏')).toBeInTheDocument();
     expect(screen.getByLabelText('Skill Review 有警告')).toBeInTheDocument();
-    expect(screen.getByText('2 个来源 · 2 个技能 · 1 个警告')).toBeInTheDocument();
+    expect(screen.getByText('2 个来源 · 2 个技能 · 2 个警告')).toBeInTheDocument();
     expect(screen.getByText('agents 根目录不可用')).toBeInTheDocument();
+  });
+
+  it.each([
+    {
+      label: 'scan-level warning',
+      scanWarnings: ['扫描配置有变化'],
+      rootWarnings: [] as string[],
+      expectedCount: 1,
+    },
+    {
+      label: 'multiple warnings on one root',
+      scanWarnings: [] as string[],
+      rootWarnings: ['目录不可读', '元数据不完整'],
+      expectedCount: 2,
+    },
+  ])('counts every warning entry for $label', async ({
+    scanWarnings,
+    rootWarnings,
+    expectedCount,
+  }) => {
+    const base = makeClientInventory();
+    const inventory = makeClientInventory({
+      scan: {
+        ...base.scan,
+        warnings: scanWarnings,
+        roots: [
+          {
+            ...base.scan.roots[0]!,
+            healthy: rootWarnings.length === 0,
+            warnings: rootWarnings,
+          },
+          base.scan.roots[1]!,
+        ],
+      },
+    });
+    render(<App api={createFakeApi(inventory)} />);
+
+    await screen.findByText('PM Make');
+    expect(
+      screen.getByText(`2 个来源 · 2 个技能 · ${expectedCount} 个警告`),
+    ).toBeInTheDocument();
+    for (const warning of [...scanWarnings, ...rootWarnings]) {
+      expect(screen.getByText(warning)).toBeInTheDocument();
+    }
   });
 
   it('uses safe defaults when saved UI preferences are invalid', async () => {
@@ -110,6 +189,61 @@ describe('App inventory', () => {
       'true',
     );
     expect(screen.getByTestId('inventory-results')).toHaveClass('skill-grid');
+  });
+
+  it('reconciles a persisted category that no longer exists', async () => {
+    window.localStorage.setItem(
+      PREFERENCES_KEY,
+      JSON.stringify({
+        version: 1,
+        view: 'grid',
+        sources: [],
+        health: [],
+        collection: { kind: 'category', categoryId: 'deleted-category' },
+      }),
+    );
+    render(<App api={createFakeApi()} />);
+
+    expect(await screen.findByText('PM Make')).toBeInTheDocument();
+    expect(screen.getByText('Skill Review')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '全部技能，2 项' })).toHaveAttribute(
+      'aria-current',
+      'page',
+    );
+    await waitFor(() =>
+      expect(JSON.parse(window.localStorage.getItem(PREFERENCES_KEY) ?? '{}')).toMatchObject({
+        collection: { kind: 'all' },
+      }),
+    );
+  });
+
+  it('reconciles the selected category when a rescan removes it', async () => {
+    const api = createFakeApi();
+    const rescanned = makeClientInventory({
+      categories: [],
+      skills: makeClientInventory().skills.map((skill) => ({
+        ...skill,
+        categoryId: null,
+      })),
+    });
+    api.rescan.mockResolvedValueOnce(rescanned);
+    render(<App api={api} />);
+    await screen.findByText('PM Make');
+
+    fireEvent.click(screen.getByRole('button', { name: '产品策划，1 项' }));
+    expect(screen.queryByText('Skill Review')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '重新扫描' }));
+
+    expect(await screen.findByText('Skill Review')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '全部技能，2 项' })).toHaveAttribute(
+      'aria-current',
+      'page',
+    );
+    await waitFor(() =>
+      expect(JSON.parse(window.localStorage.getItem(PREFERENCES_KEY) ?? '{}')).toMatchObject({
+        collection: { kind: 'all' },
+      }),
+    );
   });
 });
 
@@ -177,6 +311,76 @@ describe('App operational states', () => {
       'aria-live',
       'polite',
     );
+  });
+
+  it('ignores a retry result from a replaced API', async () => {
+    const staleRetry = deferred<ReturnType<typeof makeClientInventory>>();
+    const firstApi = createFakeApi();
+    firstApi.getInventory
+      .mockRejectedValueOnce(new Error('offline'))
+      .mockReturnValueOnce(staleRetry.promise);
+    const currentInventory = makeClientInventory({
+      skills: [
+        makeClientSkill({
+          id: 'current-api',
+          title: 'Current API Skill',
+          categoryId: null,
+        }),
+      ],
+    });
+    const currentApi = createFakeApi(currentInventory);
+    const { rerender } = render(<App api={firstApi} />);
+
+    await screen.findByRole('alert');
+    fireEvent.click(screen.getByRole('button', { name: '重试' }));
+    rerender(<App api={currentApi} />);
+    expect(await screen.findByText('Current API Skill')).toBeInTheDocument();
+
+    await act(async () => {
+      staleRetry.resolve(
+        makeClientInventory({
+          skills: [makeClientSkill({ id: 'stale-retry', title: 'Stale Retry Skill' })],
+        }),
+      );
+      await staleRetry.promise;
+    });
+    expect(screen.getByText('Current API Skill')).toBeInTheDocument();
+    expect(screen.queryByText('Stale Retry Skill')).not.toBeInTheDocument();
+  });
+
+  it('ignores a rescan result from a replaced API and resets pending state', async () => {
+    const staleRescan = deferred<ReturnType<typeof makeClientInventory>>();
+    const firstApi = createFakeApi();
+    firstApi.rescan.mockReturnValueOnce(staleRescan.promise);
+    const currentInventory = makeClientInventory({
+      skills: [
+        makeClientSkill({
+          id: 'current-api',
+          title: 'Current API Skill',
+          categoryId: null,
+        }),
+      ],
+    });
+    const currentApi = createFakeApi(currentInventory);
+    const { rerender } = render(<App api={firstApi} />);
+    await screen.findByText('PM Make');
+
+    fireEvent.click(screen.getByRole('button', { name: '重新扫描' }));
+    rerender(<App api={currentApi} />);
+    expect(await screen.findByText('Current API Skill')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '重新扫描' })).toBeEnabled();
+
+    await act(async () => {
+      staleRescan.resolve(
+        makeClientInventory({
+          skills: [makeClientSkill({ id: 'stale-rescan', title: 'Stale Rescan Skill' })],
+        }),
+      );
+      await staleRescan.promise;
+    });
+    expect(screen.getByText('Current API Skill')).toBeInTheDocument();
+    expect(screen.queryByText('Stale Rescan Skill')).not.toBeInTheDocument();
+    expect(screen.queryByText(/扫描完成/)).not.toBeInTheDocument();
   });
 });
 

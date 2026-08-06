@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import {
   DEFAULT_PREFERENCES,
+  deriveFacetCounts,
   deriveInventoryCounts,
   filterSkills,
   loadPreferences,
@@ -33,6 +34,24 @@ const makeSkill = (overrides: Partial<SkillRecord> = {}): SkillRecord => ({
 });
 
 describe('filterSkills', () => {
+  it('matches a skill by canonical name', () => {
+    const skill = makeSkill({
+      canonicalName: 'maie-requirement-clarifier',
+      title: '需求澄清',
+      description: '把模糊想法变清晰。',
+      prompt: { text: '先确认目标。', generated: false },
+    });
+
+    expect(
+      filterSkills([skill], {
+        query: 'MAIE-REQUIREMENT',
+        sources: [],
+        health: [],
+        collection: { kind: 'all' },
+      }).map(({ id }) => id),
+    ).toEqual(['skill-one']);
+  });
+
   it('matches normalized Unicode text in a personal note', () => {
     const skills = [
       makeSkill({ id: 'other', title: 'Other' }),
@@ -204,6 +223,81 @@ describe('deriveInventoryCounts', () => {
       uncategorized: 1,
       categories: { product: 1 },
       sources: { codex: 0, agents: 1, 'cc-switch': 0, plugin: 0, custom: 1 },
+      healthy: 1,
+      warning: 1,
+    });
+  });
+});
+
+describe('deriveFacetCounts', () => {
+  it('ignores each facet selection while honoring query and the other groups', () => {
+    const categories: Category[] = [
+      {
+        id: 'product',
+        name: '产品',
+        createdAt: '2026-08-07T00:00:00.000Z',
+        updatedAt: '2026-08-07T00:00:00.000Z',
+      },
+    ];
+    const skills = [
+      makeSkill({
+        id: 'codex-healthy',
+        favorite: true,
+        categoryId: 'product',
+        sources: [
+          {
+            kind: 'codex',
+            root: '/codex',
+            path: '/codex/healthy/SKILL.md',
+            healthy: true,
+            warnings: [],
+          },
+        ],
+      }),
+      makeSkill({
+        id: 'agents-healthy',
+        categoryId: 'product',
+        sources: [
+          {
+            kind: 'agents',
+            root: '/agents',
+            path: '/agents/healthy/SKILL.md',
+            healthy: true,
+            warnings: [],
+          },
+        ],
+      }),
+      makeSkill({
+        id: 'codex-warning',
+        categoryId: 'product',
+        warnings: ['Conflict'],
+        sources: [
+          {
+            kind: 'codex',
+            root: '/codex',
+            path: '/codex/warning/SKILL.md',
+            healthy: true,
+            warnings: [],
+          },
+        ],
+      }),
+      makeSkill({ id: 'outside', categoryId: null }),
+    ];
+
+    expect(
+      deriveFacetCounts(skills, categories, {
+        query: '',
+        sources: ['codex'],
+        health: ['healthy'],
+        collection: { kind: 'category', categoryId: 'product' },
+        categoryNames: { product: '产品' },
+      }),
+    ).toEqual({
+      all: 1,
+      favorites: 1,
+      uncategorized: 0,
+      categories: { product: 1 },
+      sources: { codex: 1, agents: 1, 'cc-switch': 0, plugin: 0, custom: 0 },
       healthy: 1,
       warning: 1,
     });

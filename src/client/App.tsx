@@ -8,7 +8,7 @@ import { SkillList } from './components/SkillList.js';
 import { Toolbar } from './components/Toolbar.js';
 import {
   DEFAULT_PREFERENCES,
-  deriveInventoryCounts,
+  deriveFacetCounts,
   filterSkills,
   loadPreferences,
   savePreferences,
@@ -35,35 +35,60 @@ export const App = ({ api }: AppProps) => {
   const [scanning, setScanning] = useState(false);
   const [scanError, setScanError] = useState('');
   const [scanMessage, setScanMessage] = useState('');
-  const scanInFlight = useRef(false);
+  const apiGeneration = useRef(0);
+  const activeScan = useRef<number | null>(null);
+  const nextScanId = useRef(0);
+
+  const acceptInventory = useCallback((next: InventoryResponse): void => {
+    setInventory(next);
+    setPreferences((current) => {
+      if (current.collection.kind !== 'category') {
+        return current;
+      }
+      const categoryId = current.collection.categoryId;
+      if (next.categories.some(({ id }) => id === categoryId)) return current;
+      return { ...current, collection: { kind: 'all' } };
+    });
+  }, []);
 
   const loadInventory = useCallback(async () => {
+    const generation = apiGeneration.current;
     setLoadState('loading');
     try {
-      setInventory(await managerApi.getInventory());
+      const next = await managerApi.getInventory();
+      if (apiGeneration.current !== generation) return;
+      acceptInventory(next);
       setLoadState('ready');
     } catch {
+      if (apiGeneration.current !== generation) return;
       setLoadState('error');
     }
-  }, [managerApi]);
+  }, [acceptInventory, managerApi]);
 
   useEffect(() => {
-    let active = true;
+    const generation = apiGeneration.current + 1;
+    apiGeneration.current = generation;
+    activeScan.current = null;
+    setScanning(false);
+    setScanError('');
+    setScanMessage('');
     setLoadState('loading');
     void managerApi.getInventory().then(
       (next) => {
-        if (!active) return;
-        setInventory(next);
+        if (apiGeneration.current !== generation) return;
+        acceptInventory(next);
         setLoadState('ready');
       },
       () => {
-        if (active) setLoadState('error');
+        if (apiGeneration.current === generation) setLoadState('error');
       },
     );
     return () => {
-      active = false;
+      if (apiGeneration.current === generation) {
+        apiGeneration.current += 1;
+      }
     };
-  }, [managerApi]);
+  }, [acceptInventory, managerApi]);
 
   useEffect(() => {
     savePreferences(window.localStorage, preferences);
@@ -107,18 +132,33 @@ export const App = ({ api }: AppProps) => {
   };
 
   const rescan = async (): Promise<void> => {
-    if (scanInFlight.current) return;
-    scanInFlight.current = true;
+    if (activeScan.current !== null) return;
+    const generation = apiGeneration.current;
+    const scanId = nextScanId.current + 1;
+    nextScanId.current = scanId;
+    activeScan.current = scanId;
     setScanning(true);
     setScanError('');
     setScanMessage('');
     try {
       const next = await managerApi.rescan();
-      setInventory(next);
+      if (
+        apiGeneration.current !== generation ||
+        activeScan.current !== scanId
+      ) {
+        return;
+      }
+      acceptInventory(next);
       setScanMessage(`扫描完成，共 ${next.skills.length} 个技能`);
     } catch (error) {
+      if (
+        apiGeneration.current !== generation ||
+        activeScan.current !== scanId
+      ) {
+        return;
+      }
       if (error instanceof ApiError && error.retainedInventory !== undefined) {
-        setInventory(error.retainedInventory);
+        acceptInventory(error.retainedInventory);
       }
       setScanError(
         error instanceof ApiError
@@ -126,8 +166,13 @@ export const App = ({ api }: AppProps) => {
           : '重新扫描失败，已保留当前技能清单。',
       );
     } finally {
-      scanInFlight.current = false;
-      setScanning(false);
+      if (
+        apiGeneration.current === generation &&
+        activeScan.current === scanId
+      ) {
+        activeScan.current = null;
+        setScanning(false);
+      }
     }
   };
 
@@ -156,10 +201,19 @@ export const App = ({ api }: AppProps) => {
   }
 
   if (inventory === null) return null;
-  const counts = deriveInventoryCounts(inventory.skills, inventory.categories);
-  const rootWarningCount = inventory.scan.roots.filter(
-    (root) => !root.healthy || root.warnings.length > 0,
-  ).length;
+  const counts = deriveFacetCounts(inventory.skills, inventory.categories, {
+    query,
+    sources: preferences.sources,
+    health: preferences.health,
+    collection: preferences.collection,
+    categoryNames,
+  });
+  const warningEntryCount =
+    inventory.scan.warnings.length +
+    inventory.scan.roots.reduce(
+      (total, root) => total + root.warnings.length,
+      0,
+    );
   const visibleWarnings = [
     ...inventory.scan.warnings,
     ...inventory.scan.roots.flatMap((root) => root.warnings),
@@ -171,7 +225,7 @@ export const App = ({ api }: AppProps) => {
         <h1>技能管理器</h1>
         <p className="scan-summary">
           {inventory.scan.roots.length} 个来源 · {inventory.skills.length} 个技能 ·{' '}
-          {rootWarningCount} 个警告
+          {warningEntryCount} 个警告
         </p>
       </header>
       <div className="app-shell">
