@@ -1,0 +1,8 @@
+interface:
+  display_name: List Prompt
+  short_description: Select the first useful prompt.
+  default_prompt:
+    - "   "
+    - 42
+    - "Use the first non-empty string"
+    - "Ignore later strings"

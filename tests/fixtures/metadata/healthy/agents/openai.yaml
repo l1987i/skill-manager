@@ -1,0 +1,4 @@
+interface:
+  display_name: "产品想法梳理"
+  short_description: "把模糊的产品想法梳理成清晰方案"
+  default_prompt: "帮我梳理这个产品想法"

@@ -1,0 +1,5 @@
+interface:
+  display_name: Multiline Skill
+  short_description: |
+    A display description
+    spread across lines.
