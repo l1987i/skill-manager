@@ -418,7 +418,7 @@ export const scanRoots = async (
         snapshotWarnings.push(`${descriptor.kind} root ${root}: ${warning}`);
         continue;
       }
-      const hasAuthoredName = parsed.provenance.title !== 'directory';
+      const hasAuthoredName = parsed.provenance.canonicalName === 'skill';
       const relativeCandidate = path.relative(root, directory);
       const id = hasAuthoredName
         ? authoredIdentity(parsed.canonicalName)

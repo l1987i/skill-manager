@@ -193,8 +193,8 @@ const classifyPath = (originalUrl: string): PathClassification => {
   }
   if (
     !rawPath.startsWith('/') ||
-    rawPath.startsWith('//') ||
-    decodedPath.startsWith('//') ||
+    rawPath.includes('//') ||
+    decodedPath.includes('//') ||
     decodedPath.includes('\\') ||
     /[\u0000-\u001f\u007f]/.test(decodedPath)
   ) {
@@ -206,9 +206,7 @@ const classifyPath = (originalUrl: string): PathClassification => {
   }
   const firstSegment = decodedSegments[0] ?? '';
   if (firstSegment.toLowerCase() !== 'api') return { kind: 'static' };
-  const canonical =
-    rawPath === decodedPath &&
-    (rawPath === '/api' || rawPath.startsWith('/api/'));
+  const canonical = rawPath === '/api' || rawPath.startsWith('/api/');
   return { kind: canonical ? 'api' : 'api-alias' };
 };
 

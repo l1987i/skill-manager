@@ -1,5 +1,5 @@
 import request from 'supertest';
-import { mkdir, mkdtemp, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
@@ -8,6 +8,7 @@ import {
   createApp,
   isLoopbackAddress,
 } from '../../src/server/app.js';
+import { scanRoots } from '../../src/server/scanner.js';
 import {
   createTestStore,
   createTestStoreHarness,
@@ -61,6 +62,90 @@ describe('skill manager API authentication', () => {
       skillId: 'skill-one',
       favorite: true,
     });
+  });
+
+  it.each([
+    `__invalid__:codex:${'a'.repeat(64)}`,
+    'pm/make',
+  ])('updates and persists a discovered reserved ID: %s', async (skillId) => {
+    const { store, dataPath } = await createTestStoreHarness();
+    const skill = makeSnapshot().skills[0]!;
+    const snapshot = makeSnapshot({
+      skills: [
+        {
+          ...skill,
+          id: skillId,
+          canonicalName: skillId,
+        },
+      ],
+    });
+    const app = createApp({
+      token: TEST_TOKEN,
+      roots: [],
+      scan: async () => snapshot,
+      store,
+    });
+
+    const response = await request(app)
+      .patch(`/api/skills/${encodeURIComponent(skillId)}`)
+      .set('Host', '127.0.0.1:43127')
+      .set('x-skill-manager-token', TEST_TOKEN)
+      .send({ favorite: true });
+    const persisted = JSON.parse(await readFile(dataPath, 'utf8')) as {
+      skills: Record<string, { skillId: string; favorite: boolean }>;
+    };
+
+    expect(response.status).toBe(200);
+    expect(response.body.skill).toMatchObject({ id: skillId, favorite: true });
+    expect(response.body.userState).toMatchObject({
+      skillId,
+      favorite: true,
+    });
+    expect(persisted.skills[skillId]).toMatchObject({
+      skillId,
+      favorite: true,
+    });
+  });
+
+  it('mutates the exact source-qualified ID returned by the real scanner', async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), 'skill-api-scan-'));
+    try {
+      const directory = path.join(root, 'same');
+      await mkdir(directory, { recursive: true });
+      await writeFile(
+        path.join(directory, 'SKILL.md'),
+        '---\ndescription: Missing authored name.\n---\n',
+      );
+      const roots = [{ kind: 'codex' as const, path: root }];
+      const scanned = await scanRoots(roots);
+      const skillId = scanned.skills[0]!.id;
+      const store = await createTestStore();
+      const app = createApp({ token: TEST_TOKEN, roots, store });
+
+      const response = await request(app)
+        .patch(`/api/skills/${encodeURIComponent(skillId)}`)
+        .set('Host', '127.0.0.1:43127')
+        .set('x-skill-manager-token', TEST_TOKEN)
+        .send({ note: 'scanner identity survived' });
+      const inventory = await request(app)
+        .get('/api/inventory')
+        .set('Host', '127.0.0.1:43127');
+
+      expect(skillId).toMatch(/^__synthetic__:unnamed:codex:[0-9a-f]{64}$/);
+      expect(response.status).toBe(200);
+      expect(response.body.userState).toMatchObject({
+        skillId,
+        note: 'scanner identity survived',
+      });
+      expect(inventory.body.skills).toContainEqual(
+        expect.objectContaining({
+          id: skillId,
+          note: 'scanner identity survived',
+        }),
+      );
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
   });
 
   it('rejects an equal-length incorrect token and a token supplied only in the query', async () => {
@@ -1023,6 +1108,32 @@ describe('static client delivery', () => {
         message: '请求路径格式无效。',
       });
       expect(response.text).not.toContain('static secret');
+    },
+  );
+
+  it.each([
+    '/api//skills/skill-one',
+    '/api/skills//skill-one',
+    '/api/skills/%2e',
+    '/api/skills/%2e%2e',
+    '/api/skills/skill%5Cone',
+    '/api/skills/skill%00one',
+  ])(
+    'rejects unsafe encoding or repeated separators after the API prefix: %s',
+    async (invalidPath) => {
+      const app = createApp({
+        token: TEST_TOKEN,
+        roots: [],
+        scan: async () => makeSnapshot(),
+        store: await createTestStore(),
+      });
+
+      const response = await rawGet(app, invalidPath);
+
+      expect(response.status).toBe(400);
+      expect(response.type).toBe('application/json');
+      expect(response.headers['cache-control']).toBe('no-store');
+      expect(response.body.error?.code).toBe('INVALID_PATH');
     },
   );
 

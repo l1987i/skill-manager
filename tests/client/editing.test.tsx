@@ -225,6 +225,46 @@ describe('skill detail editing', () => {
     );
   });
 
+  it('distinguishes clean, metadata-warning, and unreadable source health', async () => {
+    const skill = makeClientSkill({
+      prompt: { text: 'Generated prompt.', generated: true },
+      sources: [
+        {
+          kind: 'codex',
+          root: '/safe/codex',
+          path: '/safe/codex/clean/SKILL.md',
+          healthy: true,
+          warnings: [],
+        },
+        {
+          kind: 'agents',
+          root: '/safe/agents',
+          path: '/safe/agents/warning/SKILL.md',
+          healthy: true,
+          warnings: [
+            'No authored default prompt was found; using a generated prompt.',
+          ],
+        },
+        {
+          kind: 'plugin',
+          root: '/safe/plugin',
+          path: '/safe/plugin/broken/SKILL.md',
+          healthy: false,
+          warnings: ['SKILL.md could not be read.'],
+        },
+      ],
+    });
+    render(<App api={createFakeApi(makeClientInventory({ skills: [skill] }))} />);
+
+    fireEvent.click(await screen.findByRole('button', { name: 'PM Make' }));
+    const detail = screen.getByRole('complementary', { name: 'PM Make 详情' });
+    const sourceLabels = [
+      ...detail.querySelectorAll('.source-detail .health-badge'),
+    ].map((element) => element.textContent);
+
+    expect(sourceLabels).toEqual(['正常', '有警告', '异常']);
+  });
+
   it('copies the full prompt and reports success without blocking', async () => {
     const writeText = vi.fn(async () => undefined);
     Object.defineProperty(navigator, 'clipboard', {

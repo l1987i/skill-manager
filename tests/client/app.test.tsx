@@ -481,6 +481,35 @@ describe('browser API', () => {
     expect(JSON.stringify(fetchMock.mock.calls)).not.toContain('localStorage');
   });
 
+  it.each([
+    [
+      `__invalid__:codex:${'a'.repeat(64)}`,
+      `/api/skills/__invalid__%3Acodex%3A${'a'.repeat(64)}`,
+    ],
+    ['pm/make', '/api/skills/pm%2Fmake'],
+  ])(
+    'encodes the complete skill ID in mutation URLs: %s',
+    async (skillId, expectedPath) => {
+      const bootstrap = document.createElement('script');
+      bootstrap.id = 'skill-manager-bootstrap';
+      bootstrap.type = 'application/json';
+      bootstrap.textContent = JSON.stringify({ token: 'secret-token' });
+      document.head.append(bootstrap);
+      const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(response({}));
+      vi.stubGlobal('fetch', fetchMock);
+
+      await createBrowserApi(document).updateSkill(skillId, { favorite: true });
+
+      expect(fetchMock).toHaveBeenCalledWith(
+        expectedPath,
+        expect.objectContaining({
+          method: 'PATCH',
+          body: JSON.stringify({ favorite: true }),
+        }),
+      );
+    },
+  );
+
   it('parses stable API failures and retained inventory', async () => {
     const bootstrap = document.createElement('script');
     bootstrap.id = 'skill-manager-bootstrap';

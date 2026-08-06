@@ -12,6 +12,7 @@ export interface ParsedSkill {
   prompt: SkillPrompt;
   warnings: string[];
   provenance: {
+    canonicalName: 'skill' | 'directory';
     title: 'openai' | 'skill' | 'directory';
     description: 'openai' | 'skill';
     prompt: 'openai' | 'generated';
@@ -309,6 +310,7 @@ export const parseSkillDirectory = async (
     prompt,
     warnings,
     provenance: {
+      canonicalName: skillName ? 'skill' : 'directory',
       title: displayName ? 'openai' : skillName ? 'skill' : 'directory',
       description: shortDescription ? 'openai' : 'skill',
       prompt: defaultPrompt ? 'openai' : 'generated',

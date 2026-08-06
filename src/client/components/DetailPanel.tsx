@@ -36,6 +36,15 @@ const SOURCE_LABELS = {
   custom: '自定义',
 } as const;
 
+const sourceHealth = (
+  source: SkillRecord['sources'][number],
+): { className: 'healthy' | 'warning'; label: string } => {
+  if (!source.healthy) return { className: 'warning', label: '异常' };
+  return source.warnings.length > 0
+    ? { className: 'warning', label: '有警告' }
+    : { className: 'healthy', label: '正常' };
+};
+
 export const DetailPanel = ({
   skill,
   categories,
@@ -178,27 +187,28 @@ export const DetailPanel = ({
       )}
       <section className="detail-section" aria-labelledby="detail-sources-title">
         <h3 id="detail-sources-title">来源</h3>
-        {skill.sources.map((source) => (
-          <div
-            className="source-detail"
-            key={`${source.kind}:${source.path}`}
-          >
-            <span className={`source-badge source-${source.kind}`}>
-              {SOURCE_LABELS[source.kind]}
-            </span>
-            <span
-              className={`health-badge ${source.healthy ? 'healthy' : 'warning'}`}
+        {skill.sources.map((source) => {
+          const health = sourceHealth(source);
+          return (
+            <div
+              className="source-detail"
+              key={`${source.kind}:${source.path}`}
             >
-              {source.healthy ? '正常' : '有警告'}
-            </span>
-            <code>{source.path}</code>
-            {source.warnings.map((warning) => (
-              <p className="warning-text" key={warning}>
-                {warning}
-              </p>
-            ))}
-          </div>
-        ))}
+              <span className={`source-badge source-${source.kind}`}>
+                {SOURCE_LABELS[source.kind]}
+              </span>
+              <span className={`health-badge ${health.className}`}>
+                {health.label}
+              </span>
+              <code>{source.path}</code>
+              {source.warnings.map((warning) => (
+                <p className="warning-text" key={warning}>
+                  {warning}
+                </p>
+              ))}
+            </div>
+          );
+        })}
         {skill.warnings.map((warning) => (
           <p className="warning-text" key={warning}>
             {warning}

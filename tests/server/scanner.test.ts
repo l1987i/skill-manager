@@ -172,6 +172,56 @@ describe('scanRoots', () => {
     ).toBe(true);
   });
 
+  it('never derives authored identity from openai display names', async () => {
+    const temporary = await mkdtemp(
+      path.join(os.tmpdir(), 'scanner-display-identity-'),
+    );
+    try {
+      const codexRoot = path.join(temporary, 'codex');
+      const agentsRoot = path.join(temporary, 'agents');
+      for (const [root, displayName] of [
+        [codexRoot, 'Codex Display'],
+        [agentsRoot, 'Agents Display'],
+      ] as const) {
+        const directory = path.join(root, 'same');
+        await mkdir(path.join(directory, 'agents'), { recursive: true });
+        await writeFile(
+          path.join(directory, 'SKILL.md'),
+          '---\ndescription: Missing canonical name.\n---\n',
+        );
+        await writeFile(
+          path.join(directory, 'agents', 'openai.yaml'),
+          `interface:\n  display_name: ${displayName}\n  default_prompt: Use ${displayName}.\n`,
+        );
+      }
+
+      const snapshot = await scanRoots([
+        { kind: 'codex', path: codexRoot },
+        { kind: 'agents', path: agentsRoot },
+      ]);
+
+      expect(snapshot.skills).toHaveLength(2);
+      expect(snapshot.skills.map((skill) => skill.id)).toEqual([
+        expect.stringMatching(/^__synthetic__:unnamed:agents:[0-9a-f]{64}$/),
+        expect.stringMatching(/^__synthetic__:unnamed:codex:[0-9a-f]{64}$/),
+      ]);
+      expect(snapshot.skills.map((skill) => skill.title).sort()).toEqual([
+        'Agents Display',
+        'Codex Display',
+      ]);
+      expect(
+        snapshot.skills.every(
+          (skill) =>
+            skill.sources.length === 1 &&
+            skill.sources[0]?.healthy === false &&
+            skill.warnings.some((warning) => /missing.*name/i.test(warning)),
+        ),
+      ).toBe(true);
+    } finally {
+      await rm(temporary, { recursive: true, force: true });
+    }
+  });
+
   it('selects the most complete duplicate metadata and preserves conflicts', async () => {
     const snapshot = await scanRoots([
       { kind: 'codex', path: fixture('quality-low') },
