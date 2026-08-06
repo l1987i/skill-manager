@@ -1,0 +1,253 @@
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react';
+import { describe, expect, it, vi } from 'vitest';
+
+import { App } from '../../src/client/App.js';
+import {
+  ApiError,
+  createBrowserApi,
+} from '../../src/client/api.js';
+import { PREFERENCES_KEY } from '../../src/client/inventory.js';
+import {
+  createFakeApi,
+  deferred,
+  makeClientInventory,
+  makeClientSkill,
+} from '../helpers/client-fakes.js';
+
+describe('App inventory', () => {
+  it('renders counts and searchable content in both grid and list views', async () => {
+    render(<App api={createFakeApi(makeClientInventory())} />);
+
+    expect(await screen.findByText('PM Make')).toBeInTheDocument();
+    expect(screen.getByText('把粗略产品想法整理成清晰方案。')).toBeInTheDocument();
+    expect(screen.getByText('先明确目标用户、场景和成功标准。')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '全部技能，2 项' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '产品策划，1 项' })).toBeInTheDocument();
+
+    fireEvent.change(screen.getByRole('searchbox', { name: '搜索技能' }), {
+      target: { value: 'prd 前使用' },
+    });
+    expect(screen.getByText('PM Make')).toBeInTheDocument();
+    expect(screen.queryByText('Skill Review')).not.toBeInTheDocument();
+
+    const viewControls = screen.getByRole('group', { name: '视图方式' });
+    fireEvent.click(within(viewControls).getByRole('button', { name: '列表视图' }));
+    expect(within(viewControls).getByRole('button', { name: '列表视图' })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    );
+    expect(screen.getByText('PM Make')).toBeInTheDocument();
+    expect(screen.getByTestId('inventory-results')).toHaveClass('skill-list');
+  });
+
+  it('combines collection, source, and health controls accessibly', async () => {
+    render(<App api={createFakeApi()} />);
+    await screen.findByText('PM Make');
+
+    expect(screen.getByRole('button', { name: '收藏，1 项' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '未分类，1 项' })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: '收藏，1 项' }));
+    expect(screen.getByText('PM Make')).toBeInTheDocument();
+    expect(screen.queryByText('Skill Review')).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: '全部技能，2 项' }));
+    const sourceFilters = screen.getByRole('group', { name: '来源筛选' });
+    fireEvent.click(within(sourceFilters).getByRole('button', { name: 'Agents，1 项' }));
+    expect(screen.queryByText('PM Make')).not.toBeInTheDocument();
+    expect(screen.getByText('Skill Review')).toBeInTheDocument();
+    fireEvent.click(within(sourceFilters).getByRole('button', { name: 'Codex，1 项' }));
+    expect(screen.getByText('PM Make')).toBeInTheDocument();
+
+    const healthFilters = screen.getByRole('group', { name: '状态筛选' });
+    fireEvent.click(within(healthFilters).getByRole('button', { name: '有警告，1 项' }));
+    expect(screen.queryByText('PM Make')).not.toBeInTheDocument();
+    expect(screen.getByText('Skill Review')).toBeInTheDocument();
+    expect(screen.getByRole('combobox', { name: '工具栏来源筛选' })).toBeInTheDocument();
+    expect(screen.getByRole('combobox', { name: '工具栏状态筛选' })).toBeInTheDocument();
+  });
+
+  it('shows source badges, favorite and warning states, and compact scan warnings', async () => {
+    const inventory = makeClientInventory({
+      scan: {
+        ...makeClientInventory().scan,
+        warnings: ['agents 根目录不可用'],
+        roots: [
+          makeClientInventory().scan.roots[0]!,
+          {
+            ...makeClientInventory().scan.roots[1]!,
+            healthy: false,
+            warnings: ['根目录不可用'],
+          },
+        ],
+      },
+    });
+    render(<App api={createFakeApi(inventory)} />);
+
+    await screen.findByText('PM Make');
+    const results = screen.getByTestId('inventory-results');
+    expect(within(results).getByText('Codex')).toBeInTheDocument();
+    expect(within(results).getByText('Agents')).toBeInTheDocument();
+    expect(screen.getByLabelText('PM Make 已收藏')).toBeInTheDocument();
+    expect(screen.getByLabelText('Skill Review 有警告')).toBeInTheDocument();
+    expect(screen.getByText('2 个来源 · 2 个技能 · 1 个警告')).toBeInTheDocument();
+    expect(screen.getByText('agents 根目录不可用')).toBeInTheDocument();
+  });
+
+  it('uses safe defaults when saved UI preferences are invalid', async () => {
+    window.localStorage.setItem(PREFERENCES_KEY, '{invalid');
+    render(<App api={createFakeApi()} />);
+
+    await screen.findByText('PM Make');
+    expect(screen.getByRole('button', { name: '网格视图' })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    );
+    expect(screen.getByTestId('inventory-results')).toHaveClass('skill-grid');
+  });
+});
+
+describe('App operational states', () => {
+  it('announces loading, then shows an empty inventory state', async () => {
+    const pending = deferred<ReturnType<typeof makeClientInventory>>();
+    const api = createFakeApi();
+    api.getInventory.mockReturnValueOnce(pending.promise);
+    render(<App api={api} />);
+
+    expect(screen.getByText('正在载入技能…')).toHaveAttribute('aria-live', 'polite');
+    pending.resolve(makeClientInventory({ skills: [] }));
+    expect(await screen.findByText('尚未发现技能')).toBeInTheDocument();
+  });
+
+  it('shows a load error and retries without remounting the manager', async () => {
+    const api = createFakeApi();
+    api.getInventory
+      .mockRejectedValueOnce(new Error('offline'))
+      .mockResolvedValueOnce(makeClientInventory());
+    render(<App api={api} />);
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('无法载入技能清单');
+    fireEvent.click(screen.getByRole('button', { name: '重试' }));
+    expect(await screen.findByText('PM Make')).toBeInTheDocument();
+    expect(api.getInventory).toHaveBeenCalledTimes(2);
+  });
+
+  it('deduplicates rescans and preserves the current inventory on failure', async () => {
+    const pending = deferred<ReturnType<typeof makeClientInventory>>();
+    const api = createFakeApi();
+    api.rescan.mockReturnValueOnce(pending.promise);
+    render(<App api={api} />);
+    await screen.findByText('PM Make');
+
+    const scanButton = screen.getByRole('button', { name: '重新扫描' });
+    fireEvent.click(scanButton);
+    fireEvent.click(scanButton);
+    expect(api.rescan).toHaveBeenCalledTimes(1);
+    expect(scanButton).toBeDisabled();
+    expect(screen.getByText('PM Make')).toBeInTheDocument();
+
+    pending.reject(new Error('scan failed'));
+    expect(await screen.findByRole('alert')).toHaveTextContent('重新扫描失败');
+    expect(screen.getByText('PM Make')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '重新扫描' })).toBeEnabled();
+  });
+
+  it('refreshes inventory and announces a successful rescan', async () => {
+    const api = createFakeApi();
+    api.rescan.mockResolvedValueOnce(
+      makeClientInventory({
+        skills: [
+          ...makeClientInventory().skills,
+          makeClientSkill({ id: 'new-skill', title: 'New Skill' }),
+        ],
+      }),
+    );
+    render(<App api={api} />);
+    await screen.findByText('PM Make');
+
+    fireEvent.click(screen.getByRole('button', { name: '重新扫描' }));
+    expect(await screen.findByText('New Skill')).toBeInTheDocument();
+    expect(screen.getByText('扫描完成，共 3 个技能')).toHaveAttribute(
+      'aria-live',
+      'polite',
+    );
+  });
+});
+
+describe('browser API', () => {
+  const response = (body: unknown, ok = true, status = 200): Response =>
+    ({ ok, status, json: async () => body }) as Response;
+
+  it('reads the bootstrap token and sends it only for rescan mutations', async () => {
+    const bootstrap = document.createElement('script');
+    bootstrap.id = 'skill-manager-bootstrap';
+    bootstrap.type = 'application/json';
+    bootstrap.textContent = JSON.stringify({ token: 'secret-token' });
+    document.head.append(bootstrap);
+    const inventory = makeClientInventory();
+    const fetchMock = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(response(inventory))
+      .mockResolvedValueOnce(response({ inventory }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    const api = createBrowserApi(document);
+    await api.getInventory();
+    await api.rescan();
+
+    expect(fetchMock).toHaveBeenNthCalledWith(1, '/api/inventory', {
+      headers: { Accept: 'application/json' },
+    });
+    expect(fetchMock).toHaveBeenNthCalledWith(2, '/api/scan', {
+      method: 'POST',
+      headers: {
+        Accept: 'application/json',
+        'Content-Type': 'application/json',
+        'x-skill-manager-token': 'secret-token',
+      },
+      body: '{}',
+    });
+    expect(JSON.stringify(fetchMock.mock.calls)).not.toContain('localStorage');
+  });
+
+  it('parses stable API failures and retained inventory', async () => {
+    const bootstrap = document.createElement('script');
+    bootstrap.id = 'skill-manager-bootstrap';
+    bootstrap.type = 'application/json';
+    bootstrap.textContent = JSON.stringify({ token: 'secret-token' });
+    document.head.append(bootstrap);
+    const inventory = makeClientInventory();
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () =>
+        response(
+          {
+            error: { code: 'SCAN_FAILED', message: '扫描失败，已保留上一次成功结果。' },
+            inventory,
+          },
+          false,
+          503,
+        ),
+      ),
+    );
+
+    try {
+      await createBrowserApi(document).rescan();
+      expect.fail('Expected rescan to reject.');
+    } catch (error) {
+      expect(error).toBeInstanceOf(ApiError);
+      expect(error).toMatchObject({
+        code: 'SCAN_FAILED',
+        status: 503,
+        message: '扫描失败，已保留上一次成功结果。',
+        retainedInventory: inventory,
+      });
+    }
+  });
+});
