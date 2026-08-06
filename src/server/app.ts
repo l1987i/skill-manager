@@ -14,9 +14,11 @@ import type {
 } from '../shared/types.js';
 import { scanRoots, type ScanRootDescriptor } from './scanner.js';
 import { StoreError, UserStore } from './store.js';
+import { PRODUCTION_PORT } from './config.js';
 
 export interface AppDependencies {
   token: string;
+  port?: number;
   roots: ScanRootDescriptor[];
   store: UserStore;
   scan?: (roots: ScanRootDescriptor[]) => Promise<ScanSnapshot>;
@@ -59,13 +61,16 @@ const hasLocalHostHeader = (host: string | undefined): boolean => {
   }
 };
 
-const hasAllowedOrigin = (origin: string | undefined): boolean => {
+const hasAllowedOrigin = (
+  origin: string | undefined,
+  port: number,
+): boolean => {
   if (origin === undefined) return true;
   try {
     const parsed = new URL(origin);
     return (
       parsed.protocol === 'http:' &&
-      parsed.port === '43127' &&
+      parsed.port === String(port) &&
       localHostname(parsed.hostname)
     );
   } catch {
@@ -290,7 +295,12 @@ export const createApp = (deps: AppDependencies): express.Express => {
         .json(errorBody('INVALID_HOST', '仅允许通过本机地址访问。'));
       return;
     }
-    if (!hasAllowedOrigin(request.header('origin'))) {
+    if (
+      !hasAllowedOrigin(
+        request.header('origin'),
+        deps.port ?? PRODUCTION_PORT,
+      )
+    ) {
       response
         .status(403)
         .json(errorBody('INVALID_ORIGIN', '请求来源不受支持。'));

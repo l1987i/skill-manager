@@ -10,7 +10,10 @@ export const CONFIG_VERSION = 1;
 export type ConfigurationErrorCode =
   | 'invalid-json'
   | 'invalid-document'
-  | 'unsupported-version';
+  | 'unsupported-version'
+  | 'invalid-startup-roots'
+  | 'invalid-startup-data-dir'
+  | 'invalid-startup-port';
 
 export class ConfigurationError extends Error {
   readonly code: ConfigurationErrorCode;
@@ -58,6 +61,7 @@ export interface ManagerConfig {
 export interface LoadConfigOptions {
   homeDirectory?: string;
   applicationSupportDirectory?: string;
+  environment?: Readonly<Record<string, string | undefined>>;
 }
 
 interface RawConfig {
@@ -70,6 +74,7 @@ const isObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
 
 const DEFAULT_ROOT_KINDS = new Set(['codex', 'agents', 'cc-switch', 'plugin']);
+const STARTUP_ROOT_KINDS = new Set([...DEFAULT_ROOT_KINDS, 'custom']);
 
 const errorCode = (error: unknown): unknown =>
   typeof error === 'object' && error !== null && 'code' in error
@@ -104,10 +109,26 @@ export const defaultRoots = (
 export const loadConfig = async (
   options: LoadConfigOptions = {},
 ): Promise<ManagerConfig> => {
+  const environment = options.environment ?? process.env;
   const homeDirectory = options.homeDirectory ?? os.homedir();
-  const applicationSupportDirectory =
+  const defaultDataDirectory =
     options.applicationSupportDirectory ??
     defaultApplicationSupportDirectory(homeDirectory);
+  const dataDirectoryOverride = environment.SKILL_MANAGER_DATA_DIR;
+  if (
+    dataDirectoryOverride !== undefined &&
+    (!path.isAbsolute(dataDirectoryOverride) ||
+      dataDirectoryOverride.includes('\0'))
+  ) {
+    throw new ConfigurationError(
+      'invalid-startup-data-dir',
+      'SKILL_MANAGER_DATA_DIR must be an absolute path.',
+      path.join(defaultDataDirectory, 'config.json'),
+    );
+  }
+  const applicationSupportDirectory = path.normalize(
+    dataDirectoryOverride ?? defaultDataDirectory,
+  );
   const configPath = path.join(applicationSupportDirectory, 'config.json');
   let source: string | undefined;
 
@@ -225,8 +246,79 @@ export const loadConfig = async (
     }
   }
 
+  const startupRoots = environment.SKILL_MANAGER_ROOTS;
+  if (startupRoots !== undefined) {
+    let parsedRoots: unknown;
+    try {
+      parsedRoots = JSON.parse(startupRoots) as unknown;
+    } catch (error) {
+      throw new ConfigurationError(
+        'invalid-startup-roots',
+        'SKILL_MANAGER_ROOTS must contain a JSON array of absolute roots.',
+        configPath,
+        { cause: error },
+      );
+    }
+    const knownPaths = new Set<string>();
+    if (
+      !Array.isArray(parsedRoots) ||
+      !parsedRoots.every((entry) => {
+        if (
+          !isObject(entry) ||
+          Object.keys(entry).some((key) => !['kind', 'path'].includes(key))
+        ) {
+          return false;
+        }
+        if (
+          typeof entry.kind !== 'string' ||
+          !STARTUP_ROOT_KINDS.has(entry.kind) ||
+          typeof entry.path !== 'string' ||
+          entry.path.length === 0 ||
+          entry.path.includes('\0') ||
+          !path.isAbsolute(entry.path)
+        ) {
+          return false;
+        }
+        const normalizedPath = path.normalize(entry.path);
+        if (knownPaths.has(normalizedPath)) return false;
+        knownPaths.add(normalizedPath);
+        return true;
+      })
+    ) {
+      throw new ConfigurationError(
+        'invalid-startup-roots',
+        'SKILL_MANAGER_ROOTS must contain unique absolute root descriptors.',
+        configPath,
+      );
+    }
+    roots = parsedRoots.map((entry) => ({
+      kind: entry.kind,
+      path: path.normalize(entry.path),
+    })) as ScanRootDescriptor[];
+  }
+
+  const startupPort = environment.SKILL_MANAGER_PORT;
+  let port = PRODUCTION_PORT;
+  if (startupPort !== undefined) {
+    if (!/^[1-9]\d{0,4}$/.test(startupPort)) {
+      throw new ConfigurationError(
+        'invalid-startup-port',
+        'SKILL_MANAGER_PORT must be an integer from 1 to 65535.',
+        configPath,
+      );
+    }
+    port = Number(startupPort);
+    if (port > 65_535) {
+      throw new ConfigurationError(
+        'invalid-startup-port',
+        'SKILL_MANAGER_PORT must be an integer from 1 to 65535.',
+        configPath,
+      );
+    }
+  }
+
   return {
-    port: PRODUCTION_PORT,
+    port,
     applicationSupportDirectory,
     configPath,
     userDataPath: path.join(applicationSupportDirectory, 'user-data.json'),

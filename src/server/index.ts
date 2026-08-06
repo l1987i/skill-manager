@@ -58,6 +58,7 @@ export interface StartServerOptions {
   store?: UserStore;
   homeDirectory?: string;
   applicationSupportDirectory?: string;
+  environment?: Readonly<Record<string, string | undefined>>;
   staticClientPath?: string;
   logger?: StartupLogger;
   listen?: ListenFunction;
@@ -67,6 +68,7 @@ export interface StartServerOptions {
 export interface ProductionDependencyOptions {
   homeDirectory?: string;
   applicationSupportDirectory?: string;
+  environment?: Readonly<Record<string, string | undefined>>;
   staticClientPath?: string;
   logger?: StartupLogger;
   scan?: AppDependencies['scan'];
@@ -94,7 +96,7 @@ const errorCode = (error: unknown): unknown =>
 const configOptionsFor = (
   options: Pick<
     ProductionDependencyOptions,
-    'homeDirectory' | 'applicationSupportDirectory'
+    'homeDirectory' | 'applicationSupportDirectory' | 'environment'
   >,
 ): LoadConfigOptions => {
   const configOptions: LoadConfigOptions = {};
@@ -104,6 +106,9 @@ const configOptionsFor = (
   if (options.applicationSupportDirectory !== undefined) {
     configOptions.applicationSupportDirectory =
       options.applicationSupportDirectory;
+  }
+  if (options.environment !== undefined) {
+    configOptions.environment = options.environment;
   }
   return configOptions;
 };
@@ -283,18 +288,18 @@ const listenOnLocalhost: ListenFunction = (app, port, host) =>
     });
   });
 
-const mapBindError = (error: unknown): never => {
+const mapBindError = (error: unknown, port: number): never => {
   if (errorCode(error) === 'EADDRINUSE') {
     throw new StartupError(
       'PORT_IN_USE',
-      `端口 ${PRODUCTION_PORT} 已被占用。`,
+      `端口 ${port} 已被占用。`,
       { cause: error },
     );
   }
   if (errorCode(error) === 'EACCES' || errorCode(error) === 'EPERM') {
     throw new StartupError(
       'BIND_DENIED',
-      `没有权限监听本机端口 ${PRODUCTION_PORT}。`,
+      `没有权限监听本机端口 ${port}。`,
       { cause: error },
     );
   }
@@ -325,6 +330,7 @@ export const startServer = async (
   if (production === undefined) await store.load();
   const appDependencies: AppDependencies = {
     token,
+    port: config.port,
     roots: config.roots,
     store,
     staticClientPath:
@@ -341,15 +347,15 @@ export const startServer = async (
   try {
     server = await (options.listen ?? listenOnLocalhost)(
       app,
-      PRODUCTION_PORT,
+      config.port,
       '127.0.0.1',
     );
   } catch (error) {
-    return mapBindError(error);
+    return mapBindError(error, config.port);
   }
   const rootKinds = [...new Set(config.roots.map(({ kind }) => kind))].join(',');
   logger.info(
-    `Skill Manager 已监听 127.0.0.1:${PRODUCTION_PORT}；根目录 ${config.roots.length} 个；类型 ${rootKinds || 'none'}。`,
+    `Skill Manager 已监听 127.0.0.1:${config.port}；根目录 ${config.roots.length} 个；类型 ${rootKinds || 'none'}。`,
   );
   return server;
 };

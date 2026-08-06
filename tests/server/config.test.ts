@@ -107,6 +107,64 @@ describe('project toolchain configuration', () => {
 });
 
 describe('loadConfig', () => {
+  it('applies explicit startup environment overrides without changing defaults', async () => {
+    const applicationSupportDirectory = await mkdtemp(
+      path.join(os.tmpdir(), 'skill-manager-config-default-'),
+    );
+    const dataDirectory = await mkdtemp(
+      path.join(os.tmpdir(), 'skill-manager-config-data-'),
+    );
+    const firstRoot = path.join(applicationSupportDirectory, 'codex-skills');
+    const secondRoot = path.join(applicationSupportDirectory, 'agent-skills');
+
+    const config = await loadConfig({
+      applicationSupportDirectory,
+      environment: {
+        SKILL_MANAGER_ROOTS: JSON.stringify([
+          { kind: 'codex', path: firstRoot },
+          { kind: 'agents', path: secondRoot },
+        ]),
+        SKILL_MANAGER_DATA_DIR: dataDirectory,
+        SKILL_MANAGER_PORT: '43128',
+      },
+    });
+
+    expect(config).toMatchObject({
+      port: 43128,
+      applicationSupportDirectory: dataDirectory,
+      configPath: path.join(dataDirectory, 'config.json'),
+      userDataPath: path.join(dataDirectory, 'user-data.json'),
+      tokenPath: path.join(dataDirectory, 'auth-token'),
+      roots: [
+        { kind: 'codex', path: firstRoot },
+        { kind: 'agents', path: secondRoot },
+      ],
+    });
+  });
+
+  it.each([
+    ['roots JSON', { SKILL_MANAGER_ROOTS: '{' }, 'invalid-startup-roots'],
+    ['roots array', { SKILL_MANAGER_ROOTS: '{}' }, 'invalid-startup-roots'],
+    [
+      'root path',
+      { SKILL_MANAGER_ROOTS: '[{"kind":"custom","path":"relative"}]' },
+      'invalid-startup-roots',
+    ],
+    [
+      'root kind',
+      { SKILL_MANAGER_ROOTS: '[{"kind":"unknown","path":"/tmp"}]' },
+      'invalid-startup-roots',
+    ],
+    ['data path', { SKILL_MANAGER_DATA_DIR: 'relative' }, 'invalid-startup-data-dir'],
+    ['port text', { SKILL_MANAGER_PORT: '43128.5' }, 'invalid-startup-port'],
+    ['port range', { SKILL_MANAGER_PORT: '70000' }, 'invalid-startup-port'],
+  ])('rejects an invalid startup %s override', async (_label, environment, code) => {
+    await expect(loadConfig({ environment })).rejects.toMatchObject({
+      name: 'ConfigurationError',
+      code,
+    });
+  });
+
   it('uses home-relative default roots when config.json is missing', async () => {
     const applicationSupportDirectory = await mkdtemp(
       path.join(os.tmpdir(), 'skill-manager-config-'),

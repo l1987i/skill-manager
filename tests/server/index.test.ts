@@ -155,6 +155,26 @@ describe('server startup', () => {
     expect(logs).not.toContain(directory);
   });
 
+  it('binds startup to the validated configured port on loopback only', async () => {
+    const directory = await mkdtemp(path.join(os.tmpdir(), 'skill-entry-'));
+    const config = { ...configFor(directory), port: 43128 };
+    const listen = vi.fn(async () => ({ close: vi.fn() }) as unknown as Server);
+
+    await startServer({
+      config,
+      token: 'test-token',
+      store: new UserStore(config.userDataPath),
+      listen,
+      logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
+    });
+
+    expect(listen).toHaveBeenCalledWith(
+      expect.any(Function),
+      43128,
+      '127.0.0.1',
+    );
+  });
+
   it.each([
     ['EADDRINUSE', 'PORT_IN_USE' as const, '端口 43127 已被占用。'],
     ['EACCES', 'BIND_DENIED' as const, '没有权限监听本机端口 43127。'],
