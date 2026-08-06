@@ -737,11 +737,26 @@ function validateUserData(value: unknown): UserData {
         `skills.${skillId}.firstSeenAt must not be after lastSeenAt`,
       );
     }
+    if (isAfter(candidate.firstSeenAt, candidate.updatedAt)) {
+      throw invalidData(
+        `skills.${skillId}.firstSeenAt must not be after skill updatedAt`,
+      );
+    }
+    if (isAfter(candidate.lastSeenAt, candidate.updatedAt)) {
+      throw invalidData(
+        `skills.${skillId}.lastSeenAt must not be after skill updatedAt`,
+      );
+    }
     if (candidate.missingSince !== null) {
       assertTimestamp(candidate.missingSince, `skills.${skillId}.missingSince`);
       if (isAfter(candidate.lastSeenAt, candidate.missingSince)) {
         throw invalidData(
           `skills.${skillId}.lastSeenAt must not be after missingSince`,
+        );
+      }
+      if (isAfter(candidate.missingSince, candidate.updatedAt)) {
+        throw invalidData(
+          `skills.${skillId}.missingSince must not be after skill updatedAt`,
         );
       }
     }

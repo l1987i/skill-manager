@@ -449,6 +449,86 @@ describe('UserStore', () => {
         updatedAt: '2026-08-09T10:00:00.000Z',
       },
     ],
+    [
+      'skill lastSeenAt after root updatedAt',
+      {
+        version: 1,
+        categories: [],
+        skills: {
+          skill: {
+            skillId: 'skill',
+            favorite: false,
+            categoryId: null,
+            note: '',
+            updatedAt: '2026-08-09T10:00:00.000Z',
+            firstSeenAt: '2026-08-07T10:00:00.000Z',
+            lastSeenAt: '2026-08-10T10:00:00.000Z',
+            missingSince: null,
+          },
+        },
+        updatedAt: '2026-08-09T10:00:00.000Z',
+      },
+    ],
+    [
+      'skill missingSince after root updatedAt',
+      {
+        version: 1,
+        categories: [],
+        skills: {
+          skill: {
+            skillId: 'skill',
+            favorite: false,
+            categoryId: null,
+            note: '',
+            updatedAt: '2026-08-09T10:00:00.000Z',
+            firstSeenAt: '2026-08-07T10:00:00.000Z',
+            lastSeenAt: '2026-08-08T10:00:00.000Z',
+            missingSince: '2026-08-10T10:00:00.000Z',
+          },
+        },
+        updatedAt: '2026-08-09T10:00:00.000Z',
+      },
+    ],
+    [
+      'skill updatedAt before firstSeenAt and lastSeenAt',
+      {
+        version: 1,
+        categories: [],
+        skills: {
+          skill: {
+            skillId: 'skill',
+            favorite: false,
+            categoryId: null,
+            note: '',
+            updatedAt: '2026-08-07T10:00:00.000Z',
+            firstSeenAt: '2026-08-08T10:00:00.000Z',
+            lastSeenAt: '2026-08-08T10:00:00.000Z',
+            missingSince: null,
+          },
+        },
+        updatedAt: '2026-08-09T10:00:00.000Z',
+      },
+    ],
+    [
+      'reviewer probe with updatedAt before missingSince',
+      {
+        version: 1,
+        categories: [],
+        skills: {
+          skill: {
+            skillId: 'skill',
+            favorite: true,
+            categoryId: null,
+            note: 'must not be reconciled into an unloadable file',
+            updatedAt: '2026-08-08T10:00:00.000Z',
+            firstSeenAt: '2026-08-07T10:00:00.000Z',
+            lastSeenAt: '2026-08-08T10:00:00.000Z',
+            missingSince: '2026-08-09T10:00:00.000Z',
+          },
+        },
+        updatedAt: '2026-08-10T10:00:00.000Z',
+      },
+    ],
   ])('rejects persisted timestamp inversion: %s', async (_label, data) => {
     const dataPath = await temporaryStorePath();
     const contents = JSON.stringify(data);
@@ -490,6 +570,8 @@ describe('UserStore', () => {
       updatedAt: '2026-08-10T10:00:00.000Z',
     });
     expect(missing.updatedAt).toBe('2026-08-10T10:00:00.000Z');
+    const reloaded = await new UserStore(dataPath, { now: () => now }).load();
+    expect(reloaded.skills.skill).toEqual(missing.skills.skill);
   });
 
   it.each([
