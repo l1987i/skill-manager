@@ -277,6 +277,31 @@ describe('UserStore', () => {
     });
   });
 
+  it('wraps non-missing load and mutation I/O failures as StoreError', async () => {
+    const dataPath = await temporaryStorePath();
+    const directoryPath = join(dataPath, '..');
+    await expect(new UserStore(directoryPath).load()).rejects.toMatchObject({
+      code: 'PERSISTENCE_ERROR',
+    });
+
+    const store = new UserStore(dataPath);
+    await store.load();
+    await rm(dataPath);
+    await expect(
+      store.updateSkill('skill', { favorite: true }),
+    ).rejects.toMatchObject({ code: 'PERSISTENCE_ERROR' });
+  });
+
+  it('rejects a non-array category order with a typed validation error', async () => {
+    const dataPath = await temporaryStorePath();
+    const store = new UserStore(dataPath);
+    await store.load();
+
+    await expect(
+      store.reorderCategories(null as unknown as string[]),
+    ).rejects.toMatchObject({ code: 'VALIDATION_ERROR' });
+  });
+
   it.each([
     ['corrupt JSON', '{bad json', 'INVALID_DATA'],
     [
@@ -343,6 +368,187 @@ describe('UserStore', () => {
 
     await expect(new UserStore(dataPath).load()).rejects.toMatchObject({
       code: 'INVALID_DATA',
+    });
+    expect(await readFile(dataPath, 'utf8')).toBe(contents);
+  });
+
+  it.each([
+    [
+      'category createdAt after updatedAt',
+      {
+        version: 1,
+        categories: [
+          {
+            id: 'product',
+            name: 'Product',
+            createdAt: '2026-08-08T10:00:00.000Z',
+            updatedAt: '2026-08-07T10:00:00.000Z',
+          },
+        ],
+        skills: {},
+        updatedAt: '2026-08-09T10:00:00.000Z',
+      },
+    ],
+    [
+      'skill firstSeenAt after lastSeenAt',
+      {
+        version: 1,
+        categories: [],
+        skills: {
+          skill: {
+            skillId: 'skill',
+            favorite: false,
+            categoryId: null,
+            note: '',
+            updatedAt: '2026-08-09T10:00:00.000Z',
+            firstSeenAt: '2026-08-08T10:00:00.000Z',
+            lastSeenAt: '2026-08-07T10:00:00.000Z',
+            missingSince: null,
+          },
+        },
+        updatedAt: '2026-08-09T10:00:00.000Z',
+      },
+    ],
+    [
+      'skill lastSeenAt after missingSince',
+      {
+        version: 1,
+        categories: [],
+        skills: {
+          skill: {
+            skillId: 'skill',
+            favorite: false,
+            categoryId: null,
+            note: '',
+            updatedAt: '2026-08-09T10:00:00.000Z',
+            firstSeenAt: '2026-08-06T10:00:00.000Z',
+            lastSeenAt: '2026-08-08T10:00:00.000Z',
+            missingSince: '2026-08-07T10:00:00.000Z',
+          },
+        },
+        updatedAt: '2026-08-09T10:00:00.000Z',
+      },
+    ],
+    [
+      'nested updatedAt after root updatedAt',
+      {
+        version: 1,
+        categories: [],
+        skills: {
+          skill: {
+            skillId: 'skill',
+            favorite: false,
+            categoryId: null,
+            note: '',
+            updatedAt: '2026-08-10T10:00:00.000Z',
+            firstSeenAt: '2026-08-06T10:00:00.000Z',
+            lastSeenAt: '2026-08-07T10:00:00.000Z',
+            missingSince: null,
+          },
+        },
+        updatedAt: '2026-08-09T10:00:00.000Z',
+      },
+    ],
+  ])('rejects persisted timestamp inversion: %s', async (_label, data) => {
+    const dataPath = await temporaryStorePath();
+    const contents = JSON.stringify(data);
+    await writeFile(dataPath, contents);
+
+    await expect(new UserStore(dataPath).load()).rejects.toMatchObject({
+      code: 'INVALID_DATA',
+    });
+    expect(await readFile(dataPath, 'utf8')).toBe(contents);
+  });
+
+  it('keeps mutation and lifecycle timestamps monotonic when the clock rolls back', async () => {
+    const dataPath = await temporaryStorePath();
+    let now = new Date('2026-08-10T10:00:00.000Z');
+    const store = new UserStore(dataPath, {
+      now: () => now,
+      generateId: () => 'product',
+    });
+    await store.load();
+
+    now = new Date('2026-08-01T10:00:00.000Z');
+    const category = await store.createCategory('Product');
+    await store.reconcileSeenSkills(['skill']);
+    now = new Date('2026-08-02T10:00:00.000Z');
+    const updated = await store.updateSkill('skill', { note: 'monotonic' });
+    now = new Date('2026-08-03T10:00:00.000Z');
+    const missing = await store.reconcileSeenSkills([]);
+
+    expect(category.createdAt).toBe('2026-08-10T10:00:00.000Z');
+    expect(category.updatedAt).toBe(category.createdAt);
+    expect(updated).toMatchObject({
+      firstSeenAt: '2026-08-10T10:00:00.000Z',
+      lastSeenAt: '2026-08-10T10:00:00.000Z',
+      updatedAt: '2026-08-10T10:00:00.000Z',
+    });
+    expect(missing.skills.skill).toMatchObject({
+      lastSeenAt: '2026-08-10T10:00:00.000Z',
+      missingSince: '2026-08-10T10:00:00.000Z',
+      updatedAt: '2026-08-10T10:00:00.000Z',
+    });
+    expect(missing.updatedAt).toBe('2026-08-10T10:00:00.000Z');
+  });
+
+  it.each([
+    [
+      'root.extra',
+      {
+        version: 1,
+        categories: [],
+        skills: {},
+        updatedAt: '2026-08-07T10:00:00.000Z',
+        extra: true,
+      },
+    ],
+    [
+      'categories[0].extra',
+      {
+        version: 1,
+        categories: [
+          {
+            id: 'product',
+            name: 'Product',
+            createdAt: '2026-08-07T10:00:00.000Z',
+            updatedAt: '2026-08-07T10:00:00.000Z',
+            extra: true,
+          },
+        ],
+        skills: {},
+        updatedAt: '2026-08-07T10:00:00.000Z',
+      },
+    ],
+    [
+      'skills.skill.extra',
+      {
+        version: 1,
+        categories: [],
+        skills: {
+          skill: {
+            skillId: 'skill',
+            favorite: false,
+            categoryId: null,
+            note: '',
+            updatedAt: '2026-08-07T10:00:00.000Z',
+            firstSeenAt: '2026-08-07T10:00:00.000Z',
+            lastSeenAt: '2026-08-07T10:00:00.000Z',
+            missingSince: null,
+            extra: true,
+          },
+        },
+        updatedAt: '2026-08-07T10:00:00.000Z',
+      },
+    ],
+  ])('rejects unknown version-1 field %s', async (fieldPath, data) => {
+    const dataPath = await temporaryStorePath();
+    const contents = JSON.stringify(data);
+    await writeFile(dataPath, contents);
+
+    await expect(new UserStore(dataPath).load()).rejects.toMatchObject({
+      code: 'INVALID_DATA',
+      message: expect.stringContaining(fieldPath),
     });
     expect(await readFile(dataPath, 'utf8')).toBe(contents);
   });
@@ -490,6 +696,63 @@ describe('UserStore', () => {
     expect(await readdir(join(dataPath, '..'))).toEqual([]);
   });
 
+  it('falls back to a copied backup when hard links are unavailable', async () => {
+    const dataPath = await temporaryStorePath();
+    const initial = new UserStore(dataPath);
+    await initial.load();
+    await initial.updateSkill('skill', { favorite: true });
+
+    let linkAttempts = 0;
+    const store = new UserStore(dataPath, {
+      linkFile: async () => {
+        linkAttempts += 1;
+        throw Object.assign(new Error('cross-device link'), { code: 'EXDEV' });
+      },
+    });
+    await store.load();
+    await store.updateSkill('skill', { note: 'portable backup' });
+
+    expect(linkAttempts).toBe(1);
+    expect((await readdir(join(dataPath, '..'))).sort()).toEqual([
+      'user-data.json',
+    ]);
+    await expect(new UserStore(dataPath).load()).resolves.toMatchObject({
+      skills: {
+        skill: {
+          favorite: true,
+          note: 'portable backup',
+        },
+      },
+    });
+  });
+
+  it('cleans only this target manager stale artifacts after a valid load', async () => {
+    const dataPath = await temporaryStorePath();
+    await new UserStore(dataPath).load();
+    const directory = join(dataPath, '..');
+    await writeFile(
+      join(directory, '.user-data.json.skill-manager-stale.tmp'),
+      'stale',
+    );
+    await writeFile(
+      join(directory, '.user-data.json.skill-manager-stale.backup'),
+      'stale',
+    );
+    await writeFile(
+      join(directory, '.other.json.skill-manager-stale.tmp'),
+      'unrelated',
+    );
+    await writeFile(join(directory, 'notes.tmp'), 'unrelated');
+
+    await new UserStore(dataPath).load();
+
+    expect((await readdir(directory)).sort()).toEqual([
+      '.other.json.skill-manager-stale.tmp',
+      'notes.tmp',
+      'user-data.json',
+    ]);
+  });
+
   it('serializes concurrent mutations so persistence cannot lose an update', async () => {
     const dataPath = await temporaryStorePath();
     let persistenceEntries = 0;
@@ -525,6 +788,30 @@ describe('UserStore', () => {
     expect(reloaded.skills['pm-make']).toMatchObject({
       favorite: true,
       note: 'serialized',
+    });
+  });
+
+  it('coordinates same-path store instances without losing non-conflicting updates', async () => {
+    const dataPath = await temporaryStorePath();
+    const first = new UserStore(dataPath);
+    const second = new UserStore(dataPath);
+    await Promise.all([first.load(), second.load()]);
+
+    await first.updateSkill('skill-one', { favorite: true });
+    await second.updateSkill('skill-two', { note: 'second instance' });
+    await Promise.all([
+      first.updateSkill('shared', { favorite: true }),
+      second.updateSkill('shared', { note: 'both retained' }),
+    ]);
+
+    const reloaded = await new UserStore(dataPath).load();
+    expect(reloaded.skills['skill-one']).toMatchObject({ favorite: true });
+    expect(reloaded.skills['skill-two']).toMatchObject({
+      note: 'second instance',
+    });
+    expect(reloaded.skills.shared).toMatchObject({
+      favorite: true,
+      note: 'both retained',
     });
   });
 

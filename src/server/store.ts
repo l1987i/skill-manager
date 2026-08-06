@@ -1,6 +1,16 @@
 import { randomUUID } from 'node:crypto';
-import { link, mkdir, open, readFile, rename, rm } from 'node:fs/promises';
-import { basename, dirname, join } from 'node:path';
+import { constants as fsConstants } from 'node:fs';
+import {
+  copyFile,
+  link,
+  mkdir,
+  open,
+  readFile,
+  readdir,
+  rename,
+  rm,
+} from 'node:fs/promises';
+import { basename, dirname, join, resolve } from 'node:path';
 
 import type {
   Category,
@@ -12,6 +22,8 @@ import type {
 const STORE_VERSION = 1;
 export const MAX_NOTE_LENGTH = 10_000;
 const MISSING_RETENTION_MS = 30 * 24 * 60 * 60 * 1_000;
+// A single LaunchAgent owns the file; this coordinates its in-process instances.
+const pathOperationTails = new Map<string, Promise<void>>();
 
 export type StoreErrorCode =
   | 'NOT_LOADED'
@@ -40,6 +52,7 @@ export interface UserStoreOptions {
     dataPath: string,
   ) => void | Promise<void>;
   syncDirectory?: (directory: string) => Promise<void>;
+  linkFile?: (existingPath: string, newPath: string) => Promise<void>;
 }
 
 export class UserStore {
@@ -51,24 +64,31 @@ export class UserStore {
     dataPath: string,
   ) => void | Promise<void>;
   readonly #syncDirectory: (directory: string) => Promise<void>;
+  readonly #linkFile: (existingPath: string, newPath: string) => Promise<void>;
   #data: UserData | null = null;
-  #mutationQueue: Promise<void> = Promise.resolve();
 
   constructor(dataPath: string, options: UserStoreOptions = {}) {
-    this.#dataPath = dataPath;
+    this.#dataPath = resolve(dataPath);
     this.#now = options.now ?? (() => new Date());
     this.#generateId = options.generateId ?? randomUUID;
     this.#beforeRename = options.beforeRename ?? (() => undefined);
     this.#syncDirectory = options.syncDirectory ?? syncDirectory;
+    this.#linkFile = options.linkFile ?? link;
   }
 
   async load(): Promise<UserData> {
+    return withPathLock(this.#dataPath, async () => this.#loadUnlocked());
+  }
+
+  async #loadUnlocked(): Promise<UserData> {
     let contents: string;
     try {
       contents = await readFile(this.#dataPath, 'utf8');
     } catch (error) {
       if (!isMissingFile(error)) {
-        throw error;
+        throw new StoreError('PERSISTENCE_ERROR', 'Could not read user data', {
+          cause: error,
+        });
       }
       const now = this.#timestamp();
       const emptyData: UserData = {
@@ -89,14 +109,16 @@ export class UserStore {
         cause: error,
       });
     }
-    this.#data = validateUserData(parsed);
-    return cloneUserData(this.#data);
+    const loadedData = validateUserData(parsed);
+    await this.#cleanupStaleArtifacts();
+    this.#data = loadedData;
+    return cloneUserData(loadedData);
   }
 
   async createCategory(name: string): Promise<Category> {
     return this.#mutate((data) => {
       const normalizedName = this.#categoryName(data, name);
-      const now = this.#timestamp();
+      const now = this.#timestamp(data);
       const id = this.#generateId();
       if (
         typeof id !== 'string' ||
@@ -127,7 +149,7 @@ export class UserStore {
         throw new StoreError('NOT_FOUND', `Unknown category: ${categoryId}`);
       }
       const normalizedName = this.#categoryName(data, name, categoryId);
-      const now = this.#timestamp();
+      const now = this.#timestamp(data);
       category.name = normalizedName;
       category.updatedAt = now;
       data.updatedAt = now;
@@ -137,6 +159,12 @@ export class UserStore {
 
   async reorderCategories(orderedCategoryIds: string[]): Promise<Category[]> {
     return this.#mutate((data) => {
+      if (!Array.isArray(orderedCategoryIds)) {
+        throw new StoreError(
+          'VALIDATION_ERROR',
+          'Category order must be an array',
+        );
+      }
       const existingIds = new Set(data.categories.map(({ id }) => id));
       const orderedIds = new Set(orderedCategoryIds);
       if (
@@ -159,7 +187,7 @@ export class UserStore {
         }
         return category;
       });
-      data.updatedAt = this.#timestamp();
+      data.updatedAt = this.#timestamp(data);
       return data.categories;
     });
   }
@@ -170,7 +198,7 @@ export class UserStore {
   ): Promise<UserSkillState> {
     return this.#mutate((data) => {
       validateSkillUpdate(data, skillId, patch);
-      const now = this.#timestamp();
+      const now = this.#timestamp(data);
       const state = Object.hasOwn(data.skills, skillId)
         ? data.skills[skillId]
         : createSkillState(skillId, now);
@@ -193,7 +221,7 @@ export class UserStore {
         throw new StoreError('NOT_FOUND', `Unknown category: ${categoryId}`);
       }
       data.categories = data.categories.filter(({ id }) => id !== categoryId);
-      const now = this.#timestamp();
+      const now = this.#timestamp(data);
       const updatedSkillIds: string[] = [];
       for (const state of Object.values(data.skills)) {
         if (state.categoryId === categoryId) {
@@ -218,7 +246,7 @@ export class UserStore {
           'Seen skill IDs must be non-empty strings',
         );
       }
-      const now = this.#timestamp();
+      const now = this.#timestamp(data);
       const nowMs = Date.parse(now);
       for (const [skillId, state] of Object.entries(data.skills)) {
         if (
@@ -263,8 +291,11 @@ export class UserStore {
     return this.#data;
   }
 
-  #timestamp(): string {
-    return this.#now().toISOString();
+  #timestamp(data?: UserData): string {
+    const clockTime = this.#now().getTime();
+    const baseline =
+      data === undefined ? Number.NEGATIVE_INFINITY : Date.parse(data.updatedAt);
+    return new Date(Math.max(clockTime, baseline)).toISOString();
   }
 
   #categoryName(data: UserData, name: string, ignoredId?: string): string {
@@ -288,19 +319,87 @@ export class UserStore {
   }
 
   #mutate<Result>(mutation: (data: UserData) => Result): Promise<Result> {
-    const run = async (): Promise<Result> => {
-      const draft = cloneUserData(this.#loadedData());
+    return withPathLock(this.#dataPath, async () => {
+      this.#loadedData();
+      const draft = await this.#readExistingData();
       const result = mutation(draft);
       await this.#writeData(draft);
       this.#data = draft;
       return structuredClone(result);
-    };
-    const operation = this.#mutationQueue.then(run, run);
-    this.#mutationQueue = operation.then(
-      () => undefined,
-      () => undefined,
+    });
+  }
+
+  async #readExistingData(): Promise<UserData> {
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(await readFile(this.#dataPath, 'utf8')) as unknown;
+    } catch (error) {
+      if (error instanceof SyntaxError) {
+        throw new StoreError('INVALID_DATA', 'User data is not valid JSON', {
+          cause: error,
+        });
+      }
+      throw new StoreError('PERSISTENCE_ERROR', 'Could not read user data', {
+        cause: error,
+      });
+    }
+    return validateUserData(parsed);
+  }
+
+  async #cleanupStaleArtifacts(): Promise<void> {
+    const directory = dirname(this.#dataPath);
+    const prefix = `.${basename(this.#dataPath)}.skill-manager-`;
+    let entries: string[];
+    try {
+      entries = await readdir(directory);
+    } catch (error) {
+      throw new StoreError(
+        'PERSISTENCE_ERROR',
+        'Could not inspect user-data transaction artifacts',
+        { cause: error },
+      );
+    }
+    const staleNames = entries.filter(
+      (name) =>
+        name.startsWith(prefix) &&
+        (name.endsWith('.tmp') || name.endsWith('.backup')),
     );
-    return operation;
+    if (staleNames.length === 0) return;
+    try {
+      for (const name of staleNames) {
+        await rm(join(directory, name), { force: true });
+      }
+      await this.#syncDirectory(directory);
+    } catch (error) {
+      throw new StoreError(
+        'PERSISTENCE_ERROR',
+        'Could not clean stale user-data transaction artifacts',
+        { cause: error },
+      );
+    }
+  }
+
+  async #backupTarget(backupPath: string): Promise<boolean> {
+    try {
+      await this.#linkFile(this.#dataPath, backupPath);
+      return true;
+    } catch (error) {
+      if (isMissingFile(error)) return false;
+      if (!isUnsupportedHardLink(error)) throw error;
+    }
+    try {
+      await copyFile(this.#dataPath, backupPath, fsConstants.COPYFILE_EXCL);
+    } catch (error) {
+      if (isMissingFile(error)) return false;
+      throw error;
+    }
+    const backupHandle = await open(backupPath, 'r');
+    try {
+      await backupHandle.sync();
+    } finally {
+      await backupHandle.close();
+    }
+    return true;
   }
 
   async #writeData(data: UserData): Promise<void> {
@@ -325,12 +424,7 @@ export class UserStore {
       await handle.close();
       handle = null;
       await this.#beforeRename(temporaryPath, this.#dataPath);
-      try {
-        await link(this.#dataPath, backupPath);
-        backupCreated = true;
-      } catch (error) {
-        if (!isMissingFile(error)) throw error;
-      }
+      backupCreated = await this.#backupTarget(backupPath);
       await rename(temporaryPath, this.#dataPath);
       try {
         await this.#syncDirectory(directory);
@@ -398,8 +492,36 @@ export class UserStore {
   }
 }
 
+async function withPathLock<Result>(
+  dataPath: string,
+  operation: () => Promise<Result>,
+): Promise<Result> {
+  const previous = pathOperationTails.get(dataPath) ?? Promise.resolve();
+  let release: (() => void) | undefined;
+  const current = new Promise<void>((resolveCurrent) => {
+    release = resolveCurrent;
+  });
+  pathOperationTails.set(dataPath, current);
+  await previous.catch(() => undefined);
+  try {
+    return await operation();
+  } finally {
+    release?.();
+    if (pathOperationTails.get(dataPath) === current) {
+      pathOperationTails.delete(dataPath);
+    }
+  }
+}
+
 function isMissingFile(error: unknown): error is NodeJS.ErrnoException {
   return error instanceof Error && 'code' in error && error.code === 'ENOENT';
+}
+
+function isUnsupportedHardLink(error: unknown): boolean {
+  if (!(error instanceof Error) || !('code' in error)) return false;
+  return ['EXDEV', 'EPERM', 'EOPNOTSUPP', 'ENOTSUP'].includes(
+    String(error.code),
+  );
 }
 
 function categoryNameKey(name: string): string {
@@ -514,6 +636,11 @@ function validateUserData(value: unknown): UserData {
     }
     throw invalidData('User data version must be a number');
   }
+  assertExactKeys(
+    value,
+    ['version', 'categories', 'skills', 'updatedAt'],
+    'root',
+  );
   if (!Array.isArray(value.categories)) {
     throw invalidData('categories must be an array');
   }
@@ -525,8 +652,13 @@ function validateUserData(value: unknown): UserData {
   const categories: Category[] = [];
   const categoryIds = new Set<string>();
   const categoryNames = new Set<string>();
-  for (const candidate of value.categories) {
+  for (const [index, candidate] of value.categories.entries()) {
     if (!isRecord(candidate)) throw invalidData('Invalid category record');
+    assertExactKeys(
+      candidate,
+      ['id', 'name', 'createdAt', 'updatedAt'],
+      `categories[${index}]`,
+    );
     assertNonEmptyString(candidate.id, 'category.id');
     assertNonEmptyString(candidate.name, 'category.name');
     if (candidate.name !== candidate.name.trim()) {
@@ -534,6 +666,12 @@ function validateUserData(value: unknown): UserData {
     }
     assertTimestamp(candidate.createdAt, 'category.createdAt');
     assertTimestamp(candidate.updatedAt, 'category.updatedAt');
+    if (isAfter(candidate.createdAt, candidate.updatedAt)) {
+      throw invalidData('category.createdAt must not be after category.updatedAt');
+    }
+    if (isAfter(candidate.updatedAt, value.updatedAt)) {
+      throw invalidData('category.updatedAt must not be after updatedAt');
+    }
     if (categoryIds.has(candidate.id)) {
       throw invalidData(`Duplicate category ID: ${candidate.id}`);
     }
@@ -556,6 +694,20 @@ function validateUserData(value: unknown): UserData {
     if (!isRecord(candidate)) {
       throw invalidData(`Invalid skill record: ${skillId}`);
     }
+    assertExactKeys(
+      candidate,
+      [
+        'skillId',
+        'favorite',
+        'categoryId',
+        'note',
+        'updatedAt',
+        'firstSeenAt',
+        'lastSeenAt',
+        'missingSince',
+      ],
+      `skills.${skillId}`,
+    );
     assertNonEmptyString(skillId, 'skill key');
     assertNonEmptyString(candidate.skillId, 'skill.skillId');
     if (candidate.skillId !== skillId) {
@@ -580,8 +732,21 @@ function validateUserData(value: unknown): UserData {
     assertTimestamp(candidate.updatedAt, `skills.${skillId}.updatedAt`);
     assertTimestamp(candidate.firstSeenAt, `skills.${skillId}.firstSeenAt`);
     assertTimestamp(candidate.lastSeenAt, `skills.${skillId}.lastSeenAt`);
+    if (isAfter(candidate.firstSeenAt, candidate.lastSeenAt)) {
+      throw invalidData(
+        `skills.${skillId}.firstSeenAt must not be after lastSeenAt`,
+      );
+    }
     if (candidate.missingSince !== null) {
       assertTimestamp(candidate.missingSince, `skills.${skillId}.missingSince`);
+      if (isAfter(candidate.lastSeenAt, candidate.missingSince)) {
+        throw invalidData(
+          `skills.${skillId}.lastSeenAt must not be after missingSince`,
+        );
+      }
+    }
+    if (isAfter(candidate.updatedAt, value.updatedAt)) {
+      throw invalidData(`skills.${skillId}.updatedAt must not be after updatedAt`);
     }
     skills[skillId] = {
       skillId,
@@ -605,6 +770,18 @@ function validateUserData(value: unknown): UserData {
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function assertExactKeys(
+  value: Record<string, unknown>,
+  allowedKeys: readonly string[],
+  path: string,
+): void {
+  const allowed = new Set(allowedKeys);
+  const unknownKey = Object.keys(value).find((key) => !allowed.has(key));
+  if (unknownKey !== undefined) {
+    throw invalidData(`Unknown field: ${path}.${unknownKey}`);
+  }
 }
 
 function assertNonEmptyString(
@@ -631,4 +808,8 @@ function assertTimestamp(
 
 function invalidData(message: string): StoreError {
   return new StoreError('INVALID_DATA', message);
+}
+
+function isAfter(left: string, right: string): boolean {
+  return Date.parse(left) > Date.parse(right);
 }
