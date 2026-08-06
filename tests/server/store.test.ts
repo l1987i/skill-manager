@@ -1,0 +1,396 @@
+import {
+  mkdtemp,
+  readFile,
+  readdir,
+  rm,
+  stat,
+  writeFile,
+} from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+import { afterEach, describe, expect, it } from 'vitest';
+
+import { StoreError, UserStore } from '../../src/server/store.js';
+import type { UpdateSkillStateRequest } from '../../src/shared/types.js';
+
+const temporaryDirectories: string[] = [];
+
+async function temporaryStorePath(): Promise<string> {
+  const directory = await mkdtemp(join(tmpdir(), 'skill-manager-store-'));
+  temporaryDirectories.push(directory);
+  return join(directory, 'user-data.json');
+}
+
+afterEach(async () => {
+  await Promise.all(
+    temporaryDirectories.splice(0).map((directory) =>
+      rm(directory, { recursive: true, force: true }),
+    ),
+  );
+});
+
+describe('UserStore', () => {
+  it('preserves skill organization when its category is deleted and data is reloaded', async () => {
+    const dataPath = await temporaryStorePath();
+    const store = new UserStore(dataPath, {
+      now: () => new Date('2026-08-07T10:00:00.000Z'),
+      generateId: () => 'category-opaque-id',
+    });
+    await store.load();
+
+    const category = await store.createCategory(' Product ');
+    await store.updateSkill('pm-make', {
+      favorite: true,
+      categoryId: category.id,
+      note: 'Keep this note.',
+    });
+    await store.deleteCategory(category.id);
+
+    const reloaded = new UserStore(dataPath);
+    const data = await reloaded.load();
+
+    expect(data.categories).toEqual([]);
+    expect(data.skills['pm-make']).toMatchObject({
+      favorite: true,
+      categoryId: null,
+      note: 'Keep this note.',
+    });
+  });
+
+  it('rejects empty and Unicode-equivalent category names case-insensitively', async () => {
+    const dataPath = await temporaryStorePath();
+    const ids = ['one', 'two'];
+    const store = new UserStore(dataPath, {
+      generateId: () => ids.shift() ?? 'unexpected',
+    });
+    await store.load();
+
+    await expect(store.createCategory('   ')).rejects.toMatchObject({
+      code: 'VALIDATION_ERROR',
+    });
+    await expect(store.createCategory('Ｄｅｓｉｇｎ')).resolves.toMatchObject({
+      id: 'one',
+      name: 'Ｄｅｓｉｇｎ',
+    });
+    await expect(store.createCategory('design')).rejects.toBeInstanceOf(
+      StoreError,
+    );
+  });
+
+  it('rejects empty and duplicate generated category IDs', async () => {
+    const dataPath = await temporaryStorePath();
+    const ids = ['opaque', 'opaque', '   '];
+    const store = new UserStore(dataPath, {
+      generateId: () => ids.shift() ?? 'unexpected',
+    });
+    await store.load();
+    await store.createCategory('One');
+
+    await expect(store.createCategory('Two')).rejects.toMatchObject({
+      code: 'VALIDATION_ERROR',
+    });
+    await expect(store.createCategory('Three')).rejects.toMatchObject({
+      code: 'VALIDATION_ERROR',
+    });
+    expect((await new UserStore(dataPath).load()).categories).toHaveLength(1);
+  });
+
+  it('renames without changing identity and persists explicit category order', async () => {
+    const dataPath = await temporaryStorePath();
+    const ids = ['one', 'two'];
+    let now = new Date('2026-08-07T10:00:00.000Z');
+    const store = new UserStore(dataPath, {
+      now: () => now,
+      generateId: () => ids.shift() ?? 'unexpected',
+    });
+    await store.load();
+    const first = await store.createCategory('One');
+    const second = await store.createCategory('Two');
+
+    now = new Date('2026-08-08T10:00:00.000Z');
+    const renamed = await store.renameCategory(first.id, ' First ');
+    const reordered = await store.reorderCategories([second.id, first.id]);
+
+    expect(renamed).toEqual({
+      ...first,
+      name: 'First',
+      updatedAt: '2026-08-08T10:00:00.000Z',
+    });
+    expect(reordered.map(({ id }) => id)).toEqual([second.id, first.id]);
+    const reloaded = await new UserStore(dataPath).load();
+    expect(reloaded.categories.map(({ id }) => id)).toEqual([
+      second.id,
+      first.id,
+    ]);
+  });
+
+  it('requires reorder IDs to contain every existing category exactly once', async () => {
+    const dataPath = await temporaryStorePath();
+    const ids = ['one', 'two'];
+    const store = new UserStore(dataPath, {
+      generateId: () => ids.shift() ?? 'unexpected',
+    });
+    await store.load();
+    await store.createCategory('One');
+    await store.createCategory('Two');
+
+    for (const orderedIds of [
+      ['one'],
+      ['one', 'one'],
+      ['one', 'unknown'],
+    ]) {
+      await expect(store.reorderCategories(orderedIds)).rejects.toMatchObject({
+        code: 'VALIDATION_ERROR',
+      });
+    }
+    await expect(store.renameCategory('unknown', 'Other')).rejects.toMatchObject(
+      { code: 'NOT_FOUND' },
+    );
+    await expect(store.deleteCategory('unknown')).rejects.toMatchObject({
+      code: 'NOT_FOUND',
+    });
+  });
+
+  it('applies partial skill updates and normalizes only note line endings', async () => {
+    const dataPath = await temporaryStorePath();
+    let now = new Date('2026-08-07T10:00:00.000Z');
+    const store = new UserStore(dataPath, { now: () => now });
+    await store.load();
+
+    const initial = await store.updateSkill('pm-make', {
+      favorite: true,
+      note: '  first\r\nsecond\r  ',
+    });
+    now = new Date('2026-08-08T10:00:00.000Z');
+    const updated = await store.updateSkill('pm-make', { categoryId: null });
+
+    expect(initial).toMatchObject({
+      favorite: true,
+      categoryId: null,
+      note: '  first\nsecond\n  ',
+      firstSeenAt: '2026-08-07T10:00:00.000Z',
+      lastSeenAt: '2026-08-07T10:00:00.000Z',
+    });
+    expect(updated).toMatchObject({
+      favorite: true,
+      categoryId: null,
+      note: '  first\nsecond\n  ',
+      updatedAt: '2026-08-08T10:00:00.000Z',
+    });
+  });
+
+  it('validates skill IDs, patch values, note length, and category references', async () => {
+    const dataPath = await temporaryStorePath();
+    const store = new UserStore(dataPath);
+    await store.load();
+
+    await expect(store.updateSkill('  ', {})).rejects.toMatchObject({
+      code: 'VALIDATION_ERROR',
+    });
+    await expect(
+      store.updateSkill(
+        'pm-make',
+        null as unknown as UpdateSkillStateRequest,
+      ),
+    ).rejects.toMatchObject({ code: 'VALIDATION_ERROR' });
+    await expect(
+      store.updateSkill('pm-make', {
+        favorite: 'yes',
+      } as unknown as UpdateSkillStateRequest),
+    ).rejects.toMatchObject({ code: 'VALIDATION_ERROR' });
+    await expect(
+      store.updateSkill('pm-make', { note: 'x'.repeat(10_001) }),
+    ).rejects.toMatchObject({ code: 'VALIDATION_ERROR' });
+    await expect(
+      store.updateSkill('pm-make', { categoryId: 'unknown' }),
+    ).rejects.toMatchObject({ code: 'NOT_FOUND' });
+    await expect(
+      store.updateSkill('pm-make', { note: 'x'.repeat(10_000) }),
+    ).resolves.toMatchObject({ note: 'x'.repeat(10_000) });
+  });
+
+  it('initializes and persists versioned empty data when the file is missing', async () => {
+    const dataPath = await temporaryStorePath();
+    const store = new UserStore(dataPath, {
+      now: () => new Date('2026-08-07T10:00:00.000Z'),
+    });
+
+    await expect(store.load()).resolves.toEqual({
+      version: 1,
+      categories: [],
+      skills: {},
+      updatedAt: '2026-08-07T10:00:00.000Z',
+    });
+    expect(JSON.parse(await readFile(dataPath, 'utf8'))).toEqual({
+      version: 1,
+      categories: [],
+      skills: {},
+      updatedAt: '2026-08-07T10:00:00.000Z',
+    });
+  });
+
+  it.each([
+    ['corrupt JSON', '{bad json', 'INVALID_DATA'],
+    [
+      'unsupported version',
+      JSON.stringify({ version: 2, categories: [], skills: {}, updatedAt: 'x' }),
+      'UNSUPPORTED_VERSION',
+    ],
+    [
+      'invalid persisted shape',
+      JSON.stringify({
+        version: 1,
+        categories: 'not-an-array',
+        skills: {},
+        updatedAt: '2026-08-07T10:00:00.000Z',
+      }),
+      'INVALID_DATA',
+    ],
+  ])('rejects %s without overwriting it', async (_label, contents, code) => {
+    const dataPath = await temporaryStorePath();
+    await writeFile(dataPath, contents);
+
+    await expect(new UserStore(dataPath).load()).rejects.toMatchObject({ code });
+    expect(await readFile(dataPath, 'utf8')).toBe(contents);
+  });
+
+  it('tracks successful scans and restores organized state on reinstall', async () => {
+    const dataPath = await temporaryStorePath();
+    let now = new Date('2026-08-01T00:00:00.000Z');
+    const store = new UserStore(dataPath, {
+      now: () => now,
+      generateId: () => 'product',
+    });
+    await store.load();
+    const category = await store.createCategory('Product');
+    await store.reconcileSeenSkills(['pm-make']);
+    await store.updateSkill('pm-make', {
+      favorite: true,
+      categoryId: category.id,
+      note: 'important',
+    });
+
+    now = new Date('2026-08-02T00:00:00.000Z');
+    const missing = await store.reconcileSeenSkills([]);
+    now = new Date('2026-08-10T00:00:00.000Z');
+    const stillMissing = await store.reconcileSeenSkills([]);
+    now = new Date('2026-08-20T00:00:00.000Z');
+    const restored = await store.reconcileSeenSkills(['pm-make']);
+
+    expect(missing.skills['pm-make']).toMatchObject({
+      firstSeenAt: '2026-08-01T00:00:00.000Z',
+      lastSeenAt: '2026-08-01T00:00:00.000Z',
+      missingSince: '2026-08-02T00:00:00.000Z',
+    });
+    expect(stillMissing.skills['pm-make']?.missingSince).toBe(
+      '2026-08-02T00:00:00.000Z',
+    );
+    expect(restored.skills['pm-make']).toMatchObject({
+      favorite: true,
+      categoryId: 'product',
+      note: 'important',
+      firstSeenAt: '2026-08-01T00:00:00.000Z',
+      lastSeenAt: '2026-08-20T00:00:00.000Z',
+      missingSince: null,
+    });
+  });
+
+  it('retains missing records at 30 days, prunes after it, and never prunes on load', async () => {
+    const dataPath = await temporaryStorePath();
+    let now = new Date('2026-08-01T00:00:00.000Z');
+    const store = new UserStore(dataPath, { now: () => now });
+    await store.load();
+    await store.reconcileSeenSkills(['pm-make']);
+    await store.updateSkill('pm-make', { favorite: true, note: 'retain me' });
+    now = new Date('2026-08-02T00:00:00.000Z');
+    await store.reconcileSeenSkills([]);
+
+    now = new Date('2026-09-01T00:00:00.000Z');
+    const loadedAtBoundary = await new UserStore(dataPath, { now: () => now }).load();
+    expect(loadedAtBoundary.skills['pm-make']).toBeDefined();
+    const atBoundary = await store.reconcileSeenSkills([]);
+    expect(atBoundary.skills['pm-make']).toBeDefined();
+
+    now = new Date('2026-09-01T00:00:00.001Z');
+    const expired = await store.reconcileSeenSkills([]);
+    expect(expired.skills['pm-make']).toBeUndefined();
+  });
+
+  it('keeps the prior file intact and removes its temp file when rename fails', async () => {
+    const dataPath = await temporaryStorePath();
+    const ids = ['existing', 'rejected', 'accepted'];
+    let failRename = false;
+    const store = new UserStore(dataPath, {
+      generateId: () => ids.shift() ?? 'unexpected',
+      beforeRename: () => {
+        if (failRename) throw new Error('injected rename failure');
+      },
+    });
+    await store.load();
+    await store.createCategory('Existing');
+    const priorContents = await readFile(dataPath, 'utf8');
+
+    failRename = true;
+    await expect(store.createCategory('Rejected')).rejects.toMatchObject({
+      code: 'PERSISTENCE_ERROR',
+    });
+    expect(await readFile(dataPath, 'utf8')).toBe(priorContents);
+    expect(await readdir(join(dataPath, '..'))).toEqual(['user-data.json']);
+
+    failRename = false;
+    await store.createCategory('Accepted');
+    const reloaded = await new UserStore(dataPath).load();
+    expect(reloaded.categories.map(({ name }) => name)).toEqual([
+      'Existing',
+      'Accepted',
+    ]);
+  });
+
+  it('serializes concurrent mutations so persistence cannot lose an update', async () => {
+    const dataPath = await temporaryStorePath();
+    let persistenceEntries = 0;
+    let releaseFirst: (() => void) | undefined;
+    let signalFirstEntry: (() => void) | undefined;
+    const firstCanRename = new Promise<void>((resolve) => {
+      releaseFirst = resolve;
+    });
+    const firstEnteredPersistence = new Promise<void>((resolve) => {
+      signalFirstEntry = resolve;
+    });
+    const store = new UserStore(dataPath, {
+      beforeRename: async () => {
+        persistenceEntries += 1;
+        if (persistenceEntries === 2) {
+          signalFirstEntry?.();
+          await firstCanRename;
+        }
+      },
+    });
+    await store.load();
+
+    const favoriteUpdate = store.updateSkill('pm-make', { favorite: true });
+    await firstEnteredPersistence;
+    expect(persistenceEntries).toBe(2);
+    const noteUpdate = store.updateSkill('pm-make', { note: 'serialized' });
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(persistenceEntries).toBe(2);
+
+    releaseFirst?.();
+    await Promise.all([favoriteUpdate, noteUpdate]);
+    const reloaded = await new UserStore(dataPath).load();
+    expect(reloaded.skills['pm-make']).toMatchObject({
+      favorite: true,
+      note: 'serialized',
+    });
+  });
+
+  it('persists the manager-owned data file with owner-only permissions', async () => {
+    const dataPath = await temporaryStorePath();
+    const store = new UserStore(dataPath);
+    await store.load();
+    await store.updateSkill('pm-make', { favorite: true });
+
+    expect((await stat(dataPath)).mode & 0o777).toBe(0o600);
+  });
+});
