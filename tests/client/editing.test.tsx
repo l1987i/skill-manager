@@ -249,6 +249,111 @@ describe('skill detail editing', () => {
 });
 
 describe('category management', () => {
+  it('blocks category management without resetting a dirty Skill draft', async () => {
+    render(<App api={createFakeApi()} />);
+    fireEvent.click(await screen.findByRole('option', { name: 'PM Make' }));
+    fireEvent.change(screen.getByRole('combobox', { name: '分类' }), {
+      target: { value: '' },
+    });
+    fireEvent.change(screen.getByRole('textbox', { name: '备注' }), {
+      target: { value: '尚未保存的分类草稿' },
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: '管理分类' }));
+
+    expect(screen.queryByRole('dialog', { name: '管理分类' })).not.toBeInTheDocument();
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      '请先保存或取消当前修改',
+    );
+    expect(screen.getByRole('combobox', { name: '分类' })).toHaveValue('');
+    expect(screen.getByRole('textbox', { name: '备注' })).toHaveValue(
+      '尚未保存的分类草稿',
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: '取消' }));
+    fireEvent.click(screen.getByRole('button', { name: '管理分类' }));
+    expect(screen.getByRole('dialog', { name: '管理分类' })).toBeInTheDocument();
+  });
+
+  it('blocks deletion during a pending Skill save, then deletes after it settles', async () => {
+    const save = deferred<
+      Awaited<ReturnType<ReturnType<typeof createFakeApi>['updateSkill']>>
+    >();
+    const api = createFakeApi();
+    api.updateSkill.mockReturnValueOnce(save.promise);
+    render(<App api={api} />);
+    fireEvent.click(await screen.findByRole('option', { name: 'PM Make' }));
+    fireEvent.change(screen.getByRole('textbox', { name: '备注' }), {
+      target: { value: '保存后再删除' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: '保存' }));
+
+    fireEvent.click(screen.getByRole('button', { name: '管理分类' }));
+    expect(screen.queryByRole('dialog', { name: '管理分类' })).not.toBeInTheDocument();
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      '请等待当前技能修改完成',
+    );
+    expect(api.deleteCategory).not.toHaveBeenCalled();
+
+    await act(async () => {
+      save.resolve({
+        skill: makeClientSkill({ note: '保存后再删除' }),
+        userState: {
+          skillId: 'pm-make',
+          favorite: true,
+          categoryId: 'product',
+          note: '保存后再删除',
+          updatedAt: '2026-08-07T00:00:00.000Z',
+          firstSeenAt: '2026-08-07T00:00:00.000Z',
+          lastSeenAt: '2026-08-07T00:00:00.000Z',
+          missingSince: null,
+        },
+      });
+      await save.promise;
+    });
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: '保存' })).toBeDisabled(),
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: '管理分类' }));
+    const dialog = screen.getByRole('dialog', { name: '管理分类' });
+    fireEvent.click(within(dialog).getByRole('button', { name: '删除 产品策划' }));
+    fireEvent.click(
+      within(dialog).getByRole('button', { name: '确认删除 产品策划' }),
+    );
+    await waitFor(() => expect(api.deleteCategory).toHaveBeenCalledTimes(1));
+    expect(screen.getByRole('combobox', { name: '分类' })).toHaveValue('');
+    expect(screen.getByRole('textbox', { name: '备注' })).toHaveValue(
+      '保存后再删除',
+    );
+  });
+
+  it('blocks category management while a favorite mutation is pending', async () => {
+    const favorite = deferred<
+      Awaited<ReturnType<ReturnType<typeof createFakeApi>['updateSkill']>>
+    >();
+    const api = createFakeApi(
+      makeClientInventory({
+        skills: [makeClientSkill({ favorite: false })],
+      }),
+    );
+    api.updateSkill.mockReturnValueOnce(favorite.promise);
+    render(<App api={api} />);
+    fireEvent.click(await screen.findByRole('option', { name: 'PM Make' }));
+    fireEvent.click(screen.getByRole('button', { name: '收藏 PM Make' }));
+
+    fireEvent.click(screen.getByRole('button', { name: '管理分类' }));
+    expect(screen.queryByRole('dialog', { name: '管理分类' })).not.toBeInTheDocument();
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      '请等待当前技能修改完成',
+    );
+
+    await act(async () => {
+      favorite.reject(new ApiError('WRITE_FAILED', '收藏失败', 500));
+      await favorite.promise.catch(() => undefined);
+    });
+  });
+
   it('creates, renames, and reorders trimmed category names', async () => {
     const design = makeClientCategory({ id: 'design', name: '设计' });
     const api = createFakeApi(
@@ -385,6 +490,68 @@ describe('category management', () => {
 });
 
 describe('edit lifecycle guards', () => {
+  it('does not show a late favorite failure on a newly selected Skill', async () => {
+    const favorite = deferred<
+      Awaited<ReturnType<ReturnType<typeof createFakeApi>['updateSkill']>>
+    >();
+    const api = createFakeApi(
+      makeClientInventory({
+        skills: [
+          makeClientSkill({ favorite: false }),
+          makeClientSkill({
+            id: 'skill-review',
+            canonicalName: 'skill-review',
+            title: 'Skill Review',
+            favorite: false,
+            categoryId: null,
+            note: '',
+          }),
+        ],
+      }),
+    );
+    api.updateSkill.mockReturnValueOnce(favorite.promise);
+    render(<App api={api} />);
+    fireEvent.click(await screen.findByRole('option', { name: 'PM Make' }));
+    fireEvent.click(screen.getByRole('button', { name: '收藏 PM Make' }));
+    fireEvent.click(screen.getByRole('option', { name: 'Skill Review' }));
+
+    await act(async () => {
+      favorite.reject(new ApiError('WRITE_FAILED', '旧收藏写入失败', 500));
+      await favorite.promise.catch(() => undefined);
+    });
+
+    expect(
+      screen.getByRole('complementary', { name: 'Skill Review 详情' }),
+    ).not.toHaveTextContent('旧收藏写入失败');
+    expect(screen.queryByText(/旧收藏写入失败/)).not.toBeInTheDocument();
+  });
+
+  it('does not show a late form-save failure on a newly selected Skill', async () => {
+    const save = deferred<
+      Awaited<ReturnType<ReturnType<typeof createFakeApi>['updateSkill']>>
+    >();
+    const api = createFakeApi();
+    api.updateSkill.mockReturnValueOnce(save.promise);
+    vi.spyOn(window, 'confirm').mockReturnValue(true);
+    render(<App api={api} />);
+    fireEvent.click(await screen.findByRole('option', { name: 'PM Make' }));
+    fireEvent.change(screen.getByRole('textbox', { name: '备注' }), {
+      target: { value: '待保存' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: '保存' }));
+    fireEvent.click(screen.getByRole('option', { name: 'Skill Review' }));
+
+    await act(async () => {
+      save.reject(new ApiError('WRITE_FAILED', '旧备注保存失败', 500));
+      await save.promise.catch(() => undefined);
+    });
+
+    expect(
+      screen.getByRole('complementary', { name: 'Skill Review 详情' }),
+    ).not.toHaveTextContent('旧备注保存失败');
+    expect(screen.queryByText(/旧备注保存失败/)).not.toBeInTheDocument();
+  });
+
   it('keeps favorite and form fields independent when responses finish out of order', async () => {
     const favorite = deferred<
       Awaited<ReturnType<ReturnType<typeof createFakeApi>['updateSkill']>>

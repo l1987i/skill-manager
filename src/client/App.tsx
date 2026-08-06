@@ -43,7 +43,10 @@ export const App = ({ api }: AppProps) => {
   const [scanMessage, setScanMessage] = useState('');
   const [selectedSkillId, setSelectedSkillId] = useState<string | null>(null);
   const [detailDirty, setDetailDirty] = useState(false);
-  const [detailError, setDetailError] = useState('');
+  const [detailError, setDetailError] = useState<{
+    skillId: string;
+    message: string;
+  } | null>(null);
   const [favoritePendingId, setFavoritePendingId] = useState<string | null>(null);
   const [savePendingId, setSavePendingId] = useState<string | null>(null);
   const [categoryDialogOpen, setCategoryDialogOpen] = useState(false);
@@ -56,6 +59,7 @@ export const App = ({ api }: AppProps) => {
   const activeFavorite = useRef<number | null>(null);
   const activeSave = useRef<number | null>(null);
   const activeCategoryMutation = useRef<number | null>(null);
+  const categoryRevision = useRef(0);
   const categoryOpener = useRef<HTMLButtonElement>(null);
 
   const acceptInventory = useCallback((next: InventoryResponse): void => {
@@ -96,7 +100,7 @@ export const App = ({ api }: AppProps) => {
     setScanMessage('');
     setSelectedSkillId(null);
     setDetailDirty(false);
-    setDetailError('');
+    setDetailError(null);
     setFavoritePendingId(null);
     setSavePendingId(null);
     setCategoryDialogOpen(false);
@@ -181,7 +185,7 @@ export const App = ({ api }: AppProps) => {
     const previous = selectedSkillId;
     setSelectedSkillId(null);
     setDetailDirty(false);
-    setDetailError('');
+    setDetailError(null);
     if (previous !== null) focusSkill(previous);
   };
 
@@ -193,12 +197,19 @@ export const App = ({ api }: AppProps) => {
     ) {
       return;
     }
-    setDetailError('');
+    setDetailError(null);
     setSelectedSkillId(skillId);
   };
 
   const toggleFavorite = async (): Promise<void> => {
-    if (selectedSkill === null || activeFavorite.current !== null) return;
+    if (
+      selectedSkill === null ||
+      activeFavorite.current !== null ||
+      categoryDialogOpen ||
+      activeCategoryMutation.current !== null
+    ) {
+      return;
+    }
     const generation = apiGeneration.current;
     const mutationId = nextMutationId.current + 1;
     nextMutationId.current = mutationId;
@@ -207,7 +218,7 @@ export const App = ({ api }: AppProps) => {
     const previous = selectedSkill.favorite;
     const favorite = !previous;
     setFavoritePendingId(skillId);
-    setDetailError('');
+    setDetailError(null);
     patchSkill(skillId, { favorite });
     try {
       const result = await managerApi.updateSkill(skillId, { favorite });
@@ -226,11 +237,12 @@ export const App = ({ api }: AppProps) => {
         return;
       }
       patchSkill(skillId, { favorite: previous });
-      setDetailError(
-        `收藏保存失败：${
+      setDetailError({
+        skillId,
+        message: `收藏保存失败：${
           error instanceof ApiError ? error.message : '请稍后重试。'
         }`,
-      );
+      });
     } finally {
       if (
         apiGeneration.current === generation &&
@@ -245,19 +257,28 @@ export const App = ({ api }: AppProps) => {
   const saveSkill = async (
     patch: UpdateSkillStateRequest,
   ): Promise<boolean> => {
-    if (selectedSkill === null || activeSave.current !== null) return false;
+    if (
+      selectedSkill === null ||
+      activeSave.current !== null ||
+      categoryDialogOpen ||
+      activeCategoryMutation.current !== null
+    ) {
+      return false;
+    }
     const generation = apiGeneration.current;
+    const initialCategoryRevision = categoryRevision.current;
     const mutationId = nextMutationId.current + 1;
     nextMutationId.current = mutationId;
     activeSave.current = mutationId;
     const skillId = selectedSkill.id;
     setSavePendingId(skillId);
-    setDetailError('');
+    setDetailError(null);
     try {
       const result = await managerApi.updateSkill(skillId, patch);
       if (
         apiGeneration.current !== generation ||
-        activeSave.current !== mutationId
+        activeSave.current !== mutationId ||
+        categoryRevision.current !== initialCategoryRevision
       ) {
         return false;
       }
@@ -269,11 +290,15 @@ export const App = ({ api }: AppProps) => {
     } catch (error) {
       if (
         apiGeneration.current === generation &&
-        activeSave.current === mutationId
+        activeSave.current === mutationId &&
+        categoryRevision.current === initialCategoryRevision
       ) {
-        setDetailError(
-          `保存失败：${error instanceof ApiError ? error.message : '请稍后重试。'}`,
-        );
+        setDetailError({
+          skillId,
+          message: `保存失败：${
+            error instanceof ApiError ? error.message : '请稍后重试。'
+          }`,
+        });
       }
       return false;
     } finally {
@@ -306,6 +331,7 @@ export const App = ({ api }: AppProps) => {
       ) {
         return false;
       }
+      categoryRevision.current += 1;
       apply(result);
       return true;
     } catch (error) {
@@ -402,6 +428,33 @@ export const App = ({ api }: AppProps) => {
     setCategoryDialogOpen(false);
     setCategoryError('');
     window.setTimeout(() => categoryOpener.current?.focus(), 0);
+  };
+
+  const openCategoryDialog = (): void => {
+    if (
+      activeSave.current !== null ||
+      activeFavorite.current !== null
+    ) {
+      if (selectedSkillId !== null) {
+        setDetailError({
+          skillId: selectedSkillId,
+          message: '请等待当前技能修改完成',
+        });
+      }
+      return;
+    }
+    if (detailDirty) {
+      if (selectedSkillId !== null) {
+        setDetailError({
+          skillId: selectedSkillId,
+          message: '请先保存或取消当前修改',
+        });
+      }
+      return;
+    }
+    setCategoryError('');
+    setDetailError(null);
+    setCategoryDialogOpen(true);
   };
 
   useEffect(() => {
@@ -537,10 +590,7 @@ export const App = ({ api }: AppProps) => {
             ref={categoryOpener}
             className="manage-categories-button"
             type="button"
-            onClick={() => {
-              setCategoryError('');
-              setCategoryDialogOpen(true);
-            }}
+            onClick={openCategoryDialog}
           >
             <FolderCog aria-hidden="true" size={16} />
             管理分类
@@ -628,7 +678,11 @@ export const App = ({ api }: AppProps) => {
               categories={inventory.categories}
               favoritePending={favoritePendingId === selectedSkill.id}
               savePending={savePendingId === selectedSkill.id}
-              error={detailError}
+              error={
+                detailError?.skillId === selectedSkill.id
+                  ? detailError.message
+                  : ''
+              }
               onClose={closeDetail}
               onFavorite={() => void toggleFavorite()}
               onSave={saveSkill}
