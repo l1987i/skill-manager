@@ -35,10 +35,10 @@ describe('scanRoots', () => {
       { kind: 'codex', path: fixture('mixed') },
     ]);
 
-    expect(snapshot.skills.map((skill) => skill.id)).toEqual([
-      'healthy-skill',
-      'invalid:codex:malformed',
-    ]);
+    expect(snapshot.skills.map((skill) => skill.id)[0]).toBe('healthy-skill');
+    expect(snapshot.skills.map((skill) => skill.id)[1]).toMatch(
+      /^invalid:codex:malformed:[0-9a-f]{10}$/,
+    );
     expect(snapshot.skills[0]?.sources[0]?.healthy).toBe(true);
     expect(snapshot.skills[1]).toMatchObject({
       canonicalName: 'malformed',
@@ -97,6 +97,23 @@ describe('scanRoots', () => {
     });
   });
 
+  it('retains plugin provenance when plugin Skill metadata is malformed', async () => {
+    const snapshot = await scanRoots([
+      { kind: 'plugin', path: fixture('plugin-cache-malformed') },
+    ]);
+
+    expect(snapshot.skills).toHaveLength(1);
+    expect(snapshot.skills[0]?.sources[0]).toMatchObject({
+      kind: 'plugin',
+      healthy: false,
+      plugin: {
+        marketplace: 'community',
+        name: 'example-plugin',
+        version: '2.4.0',
+      },
+    });
+  });
+
   it.skipIf(process.platform === 'win32')(
     'skips symlinks that escape the configured root',
     async () => {
@@ -127,10 +144,12 @@ describe('scanRoots', () => {
       { kind: 'agents', path: fixture('missing-name-agents') },
     ]);
 
-    expect(snapshot.skills.map((skill) => skill.id)).toEqual([
-      'unnamed:agents:unnamed',
-      'unnamed:codex:unnamed',
-    ]);
+    expect(snapshot.skills.map((skill) => skill.id)[0]).toMatch(
+      /^unnamed:agents:unnamed:[0-9a-f]{10}$/,
+    );
+    expect(snapshot.skills.map((skill) => skill.id)[1]).toMatch(
+      /^unnamed:codex:unnamed:[0-9a-f]{10}$/,
+    );
     expect(
       snapshot.skills.every(
         (skill) =>
@@ -153,6 +172,26 @@ describe('scanRoots', () => {
       description: 'Authored high quality description.',
       prompt: {
         text: 'Use the authored quality prompt.',
+        generated: false,
+      },
+    });
+    const warnings = snapshot.skills[0]?.warnings.join(' ') ?? '';
+    expect(warnings).toMatch(/title.*conflict/i);
+    expect(warnings).toMatch(/description.*conflict/i);
+    expect(warnings).toMatch(/prompt.*conflict/i);
+  });
+
+  it('selects duplicate display fields independently by provenance', async () => {
+    const snapshot = await scanRoots([
+      { kind: 'codex', path: fixture('field-ui') },
+      { kind: 'agents', path: fixture('field-prompt') },
+    ]);
+
+    expect(snapshot.skills[0]).toMatchObject({
+      title: 'Hybrid UI Title',
+      description: 'Hybrid UI description.',
+      prompt: {
+        text: 'Keep this authored prompt.',
         generated: false,
       },
     });
@@ -201,6 +240,30 @@ describe('scanRoots', () => {
     expect(snapshot.skills.every((skill) => skill.sources.length === 1)).toBe(
       true,
     );
+  });
+
+  it('fingerprints every explicit root for same-kind missing-name identities', async () => {
+    const roots = [
+      { kind: 'codex', path: fixture('missing-name-codex') },
+      { kind: 'codex', path: fixture('missing-name-agents') },
+    ] as const;
+
+    const forward = await scanRoots([...roots]);
+    const reverse = await scanRoots([...roots].reverse());
+
+    expect(forward.skills).toHaveLength(2);
+    expect(forward.skills.map((skill) => skill.id)).toEqual(
+      reverse.skills.map((skill) => skill.id),
+    );
+    expect(
+      forward.skills.every(
+        (skill) =>
+          skill.canonicalName === 'unnamed' &&
+          skill.title === 'unnamed' &&
+          skill.sources.length === 1 &&
+          skill.sources[0]?.healthy === false,
+      ),
+    ).toBe(true);
   });
 
   it.skipIf(process.platform === 'win32')(

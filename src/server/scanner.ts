@@ -11,7 +11,11 @@ import type {
   SkillSource,
   SourceKind,
 } from '../shared/types.js';
-import { parseSkillDirectory, suggestedPrompt } from './metadata.js';
+import {
+  parseSkillDirectory,
+  suggestedPrompt,
+  type ParsedSkill,
+} from './metadata.js';
 
 export interface ScanRootDescriptor {
   kind: SourceKind;
@@ -22,6 +26,17 @@ interface DisplaySelection {
   completeness: 0 | 1 | 2 | 3;
   kind: SourceKind;
   path: string;
+}
+
+interface FieldSelection extends DisplaySelection {
+  provenanceRank: number;
+}
+
+interface RecordSelections {
+  canonicalName: DisplaySelection;
+  title: FieldSelection;
+  description: FieldSelection;
+  prompt: FieldSelection;
 }
 
 const normalizeIdentity = (name: string): string =>
@@ -39,7 +54,6 @@ const sourceQualifiedIdentity = (
   relativeCandidate: string,
 ): string => {
   const base = `${prefix}:${kind}:${normalizeIdentity(relativeCandidate)}`;
-  if (kind !== 'custom') return base;
   const rootFingerprint = createHash('sha256')
     .update(root)
     .digest('hex')
@@ -138,6 +152,25 @@ const pluginMetadataFor = (
   return { marketplace, name: plugin, version };
 };
 
+const skillSourceFor = (
+  kind: SourceKind,
+  root: string,
+  directory: string,
+  healthy: boolean,
+  warnings: string[],
+  plugin: PluginMetadata | undefined,
+): SkillSource => {
+  const source: SkillSource = {
+    kind,
+    root,
+    path: path.join(directory, 'SKILL.md'),
+    healthy,
+    warnings: [...warnings],
+  };
+  if (plugin) source.plugin = plugin;
+  return source;
+};
+
 const selectionPrecedes = (
   candidate: DisplaySelection,
   selected: DisplaySelection,
@@ -147,6 +180,48 @@ const selectionPrecedes = (
   }
   if (candidate.kind !== selected.kind) return candidate.kind < selected.kind;
   return candidate.path < selected.path;
+};
+
+const fieldSelectionPrecedes = (
+  candidate: FieldSelection,
+  selected: FieldSelection,
+): boolean => {
+  if (candidate.provenanceRank !== selected.provenanceRank) {
+    return candidate.provenanceRank > selected.provenanceRank;
+  }
+  return selectionPrecedes(candidate, selected);
+};
+
+const selectionsFor = (
+  parsed: ParsedSkill,
+  kind: SourceKind,
+  sourcePath: string,
+): RecordSelections => {
+  const base: DisplaySelection = {
+    completeness: parsed.provenance.openAiUiCompleteness,
+    kind,
+    path: sourcePath,
+  };
+  return {
+    canonicalName: base,
+    title: {
+      ...base,
+      provenanceRank:
+        parsed.provenance.title === 'openai'
+          ? 2
+          : parsed.provenance.title === 'skill'
+            ? 1
+            : 0,
+    },
+    description: {
+      ...base,
+      provenanceRank: parsed.provenance.description === 'openai' ? 1 : 0,
+    },
+    prompt: {
+      ...base,
+      provenanceRank: parsed.provenance.prompt === 'openai' ? 1 : 0,
+    },
+  };
 };
 
 const conflictWarning = (
@@ -164,7 +239,7 @@ export const scanRoots = async (
 ): Promise<ScanSnapshot> => {
   const scannedAt = new Date().toISOString();
   const records = new Map<string, SkillRecord>();
-  const selections = new Map<string, DisplaySelection>();
+  const selections = new Map<string, RecordSelections>();
   const rootResults: ScanRootResult[] = [];
   const snapshotWarnings: string[] = [];
 
@@ -207,6 +282,10 @@ export const scanRoots = async (
     );
     for (const directory of candidates) {
       const candidateName = path.basename(directory);
+      const plugin =
+        descriptor.kind === 'plugin'
+          ? pluginMetadataFor(root, directory)
+          : undefined;
 
       let parsed;
       try {
@@ -233,13 +312,14 @@ export const scanRoots = async (
             generated: true,
           },
           sources: [
-            {
-              kind: descriptor.kind,
+            skillSourceFor(
+              descriptor.kind,
               root,
-              path: path.join(directory, 'SKILL.md'),
-              healthy: false,
-              warnings: [message],
-            },
+              directory,
+              false,
+              [message],
+              plugin,
+            ),
           ],
           favorite: false,
           categoryId: null,
@@ -263,23 +343,25 @@ export const scanRoots = async (
             root,
             relativeCandidate,
           );
-      const source: SkillSource = {
-        kind: descriptor.kind,
+      const source = skillSourceFor(
+        descriptor.kind,
         root,
-        path: path.join(directory, 'SKILL.md'),
-        healthy: hasAuthoredName,
-        warnings: [...parsed.warnings],
-      };
+        directory,
+        hasAuthoredName,
+        parsed.warnings,
+        plugin,
+      );
       if (!hasAuthoredName) {
         const warning = `${candidateName}: missing authored Skill name; using a source-qualified identity.`;
         rootWarnings.push(warning);
         snapshotWarnings.push(`${descriptor.kind} root ${root}: ${warning}`);
       }
-      if (descriptor.kind === 'plugin') {
-        const plugin = pluginMetadataFor(root, directory);
-        if (plugin) source.plugin = plugin;
-      }
       const existing = records.get(id);
+      const candidateSelections = selectionsFor(
+        parsed,
+        descriptor.kind,
+        source.path,
+      );
       if (existing) {
         if (existing.title !== parsed.title) {
           existing.warnings.push(
@@ -303,17 +385,39 @@ export const scanRoots = async (
         existing.sources.push(source);
         existing.warnings.push(...parsed.warnings);
         const selected = selections.get(id);
-        const candidate: DisplaySelection = {
-          completeness: parsed.provenance.openAiUiCompleteness,
-          kind: descriptor.kind,
-          path: source.path,
-        };
-        if (selected && selectionPrecedes(candidate, selected)) {
+        if (
+          selected &&
+          selectionPrecedes(
+            candidateSelections.canonicalName,
+            selected.canonicalName,
+          )
+        ) {
           existing.canonicalName = parsed.canonicalName;
+          selected.canonicalName = candidateSelections.canonicalName;
+        }
+        if (
+          selected &&
+          fieldSelectionPrecedes(candidateSelections.title, selected.title)
+        ) {
           existing.title = parsed.title;
+          selected.title = candidateSelections.title;
+        }
+        if (
+          selected &&
+          fieldSelectionPrecedes(
+            candidateSelections.description,
+            selected.description,
+          )
+        ) {
           existing.description = parsed.description;
+          selected.description = candidateSelections.description;
+        }
+        if (
+          selected &&
+          fieldSelectionPrecedes(candidateSelections.prompt, selected.prompt)
+        ) {
           existing.prompt = parsed.prompt;
-          selections.set(id, candidate);
+          selected.prompt = candidateSelections.prompt;
         }
       } else {
         records.set(id, {
@@ -328,11 +432,7 @@ export const scanRoots = async (
           note: '',
           warnings: [...parsed.warnings],
         });
-        selections.set(id, {
-          completeness: parsed.provenance.openAiUiCompleteness,
-          kind: descriptor.kind,
-          path: source.path,
-        });
+        selections.set(id, candidateSelections);
       }
       skillIds.push(id);
     }
