@@ -923,7 +923,6 @@ describe('static client delivery', () => {
     '/api%2fleak',
     '/api%2Fleak',
     '/%61pi%2Fleak',
-    '/api%5cleak',
   ])('rejects an encoded API namespace bypass: %s', async (encodedPath) => {
     const directory = await mkdtemp(path.join(os.tmpdir(), 'skill-client-'));
     await mkdir(path.join(directory, 'api'));
@@ -954,9 +953,18 @@ describe('static client delivery', () => {
     expect(response.text).not.toContain('static secret');
   });
 
-  it.each(['/api%2', '/%ZZapi/leak', '/asset%'])(
-    'rejects malformed percent encoding with stable JSON: %s',
-    async (malformedPath) => {
+  it.each([
+    '/api%2',
+    '/%ZZapi/leak',
+    '/asset%',
+    '/api%5cleak',
+    '/api%00/leak',
+    '/api%01/leak',
+    '/api%1f/leak',
+    '/api%7f/leak',
+  ])(
+    'rejects invalid or malformed path encoding with stable JSON: %s',
+    async (invalidPath) => {
       const directory = await mkdtemp(path.join(os.tmpdir(), 'skill-client-'));
       await writeFile(path.join(directory, 'index.html'), '<html>Client</html>');
       const app = createApp({
@@ -968,7 +976,7 @@ describe('static client delivery', () => {
       });
 
       const response = await request(app)
-        .get(malformedPath)
+        .get(invalidPath)
         .set('Host', 'localhost:43127');
 
       expect(response.status).toBe(400);
@@ -980,6 +988,98 @@ describe('static client delivery', () => {
       });
     },
   );
+
+  it.each(['//api/leak', '///api/leak', '////api/leak'])(
+    'rejects multiple leading separators before static routing: %s',
+    async (aliasedPath) => {
+      const directory = await mkdtemp(path.join(os.tmpdir(), 'skill-client-'));
+      await mkdir(path.join(directory, 'api'));
+      await writeFile(path.join(directory, 'index.html'), '<html>Client</html>');
+      await writeFile(
+        path.join(directory, 'api', 'leak'),
+        '<html>static secret</html>',
+      );
+      const app = createApp({
+        token: TEST_TOKEN,
+        roots: [],
+        scan: async () => makeSnapshot(),
+        store: await createTestStore(),
+        staticClientPath: directory,
+      });
+
+      const response = await request(app)
+        .get(aliasedPath)
+        .set('Host', 'localhost:43127');
+
+      expect(response.status).toBe(400);
+      expect(response.type).toBe('application/json');
+      expect(response.headers['cache-control']).toBe('no-store');
+      expect(response.body.error).toEqual({
+        code: 'INVALID_PATH',
+        message: '请求路径格式无效。',
+      });
+      expect(response.text).not.toContain('static secret');
+    },
+  );
+
+  it.each([
+    '/API/inventory',
+    '/Api/inventory',
+    '/aPi/leak',
+    '/API/leak',
+  ])('reserves API casing aliases without routing or static fallback: %s', async (aliasedPath) => {
+    const directory = await mkdtemp(path.join(os.tmpdir(), 'skill-client-'));
+    await mkdir(path.join(directory, 'API'));
+    await writeFile(path.join(directory, 'index.html'), '<html>Client</html>');
+    await writeFile(
+      path.join(directory, 'API', 'leak'),
+      '<html>case alias secret</html>',
+    );
+    const scan = vi.fn(async () => makeSnapshot());
+    const app = createApp({
+      token: TEST_TOKEN,
+      roots: [],
+      scan,
+      store: await createTestStore(),
+      staticClientPath: directory,
+    });
+
+    const response = await request(app)
+      .get(aliasedPath)
+      .set('Host', 'localhost:43127');
+
+    expect(response.status).toBe(404);
+    expect(response.type).toBe('application/json');
+    expect(response.headers['cache-control']).toBe('no-store');
+    expect(response.body.error).toEqual({
+      code: 'API_NOT_FOUND',
+      message: '未找到请求的 API。',
+    });
+    expect(response.text).not.toContain('case alias secret');
+    expect(scan).not.toHaveBeenCalled();
+  });
+
+  it('keeps the canonical lowercase single-slash API functional', async () => {
+    const scan = vi.fn(async () => makeSnapshot());
+    const app = createApp({
+      token: TEST_TOKEN,
+      roots: [],
+      scan,
+      store: await createTestStore(),
+    });
+
+    const health = await request(app)
+      .get('/api/health')
+      .set('Host', 'localhost:43127');
+    const inventory = await request(app)
+      .get('/api/inventory?view=all')
+      .set('Host', 'localhost:43127');
+
+    expect(health.status).toBe(200);
+    expect(inventory.status).toBe(200);
+    expect(inventory.body.skills[0].id).toBe('skill-one');
+    expect(scan).toHaveBeenCalledTimes(1);
+  });
 
   it('keeps ordinary static query strings and Unicode filenames available', async () => {
     const directory = await mkdtemp(path.join(os.tmpdir(), 'skill-client-'));

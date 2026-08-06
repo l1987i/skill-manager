@@ -167,19 +167,41 @@ const CONTENT_SECURITY_POLICY = [
   "form-action 'none'",
 ].join('; ');
 
-const isApiPath = (requestPath: string): boolean =>
-  requestPath === '/api' || requestPath.startsWith('/api/');
-
 const rawPathFrom = (originalUrl: string): string => {
   const queryStart = originalUrl.indexOf('?');
   return queryStart === -1 ? originalUrl : originalUrl.slice(0, queryStart);
 };
 
-const firstDecodedSegment = (decodedPath: string): string =>
-  decodedPath.replace(/^[\\/]+/, '').split(/[\\/]/, 1)[0] ?? '';
+type PathClassification =
+  | { kind: 'api' }
+  | { kind: 'api-alias' }
+  | { kind: 'invalid' }
+  | { kind: 'static' };
 
-const firstRawSegment = (rawPath: string): string =>
-  rawPath.replace(/^\/+/, '').split('/', 1)[0] ?? '';
+const classifyPath = (originalUrl: string): PathClassification => {
+  const rawPath = rawPathFrom(originalUrl);
+  let decodedPath: string;
+  try {
+    decodedPath = decodeURIComponent(rawPath);
+  } catch {
+    return { kind: 'invalid' };
+  }
+  if (
+    !rawPath.startsWith('/') ||
+    rawPath.startsWith('//') ||
+    decodedPath.startsWith('//') ||
+    decodedPath.includes('\\') ||
+    /[\u0000-\u001f\u007f]/.test(decodedPath)
+  ) {
+    return { kind: 'invalid' };
+  }
+  const firstSegment = decodedPath.slice(1).split('/', 1)[0] ?? '';
+  if (firstSegment.toLowerCase() !== 'api') return { kind: 'static' };
+  const canonical =
+    rawPath === decodedPath &&
+    (rawPath === '/api' || rawPath.startsWith('/api/'));
+  return { kind: canonical ? 'api' : 'api-alias' };
+};
 
 const bootstrapJson = (token: string): string =>
   JSON.stringify({ token })
@@ -221,6 +243,7 @@ export const createApp = (deps: AppDependencies): express.Express => {
   const app = express();
   app.disable('x-powered-by');
   app.disable('etag');
+  app.set('case sensitive routing', true);
   const runScanner = deps.scan ?? scanRoots;
   const remoteAddress =
     deps.remoteAddress ?? ((request: Request) => request.socket.remoteAddress);
@@ -228,32 +251,22 @@ export const createApp = (deps: AppDependencies): express.Express => {
   let scanInFlight: Promise<InventoryResponse> | undefined;
 
   app.use((request, response, next) => {
+    const pathClassification = classifyPath(request.originalUrl);
     response.set({
       'Content-Security-Policy': CONTENT_SECURITY_POLICY,
       'Referrer-Policy': 'no-referrer',
       'X-Content-Type-Options': 'nosniff',
     });
-    if (isApiPath(request.path)) response.set('Cache-Control', 'no-store');
-    next();
-  });
-
-  app.use((request, response, next) => {
-    const rawPath = rawPathFrom(request.originalUrl);
-    let decodedPath: string;
-    try {
-      decodedPath = decodeURIComponent(rawPath);
-    } catch {
+    if (pathClassification.kind !== 'static') {
+      response.set('Cache-Control', 'no-store');
+    }
+    if (pathClassification.kind === 'invalid') {
       response
-        .set('Cache-Control', 'no-store')
         .status(400)
         .json(errorBody('INVALID_PATH', '请求路径格式无效。'));
       return;
     }
-    if (
-      firstDecodedSegment(decodedPath) === 'api' &&
-      firstRawSegment(rawPath) !== 'api'
-    ) {
-      response.set('Cache-Control', 'no-store');
+    if (pathClassification.kind === 'api-alias') {
       sendApiNotFound(response);
       return;
     }
