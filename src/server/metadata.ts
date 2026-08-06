@@ -1,4 +1,4 @@
-import { readFile } from 'node:fs/promises';
+import { readFile, realpath } from 'node:fs/promises';
 import path from 'node:path';
 
 import { parse } from 'yaml';
@@ -28,6 +28,10 @@ interface OpenAiMetadata {
   displayName?: string;
   shortDescription?: string;
   defaultPrompt?: string;
+}
+
+export interface ParseSkillDirectoryOptions {
+  allowedRoot?: string;
 }
 
 export type SkillMetadataErrorCode =
@@ -103,11 +107,16 @@ const parseFrontmatter = (source: string, filePath: string): SkillFrontmatter =>
 
 const readSkillFrontmatter = async (
   directory: string,
+  allowedRoot: string | undefined,
 ): Promise<SkillFrontmatter> => {
   const filePath = path.join(directory, 'SKILL.md');
   let source: string;
   try {
-    source = await readFile(filePath, 'utf8');
+    const resolvedPath = await realpath(filePath);
+    if (allowedRoot && !isWithinRoot(allowedRoot, resolvedPath)) {
+      throw new Error('SKILL.md resolves outside the allowed root.');
+    }
+    source = await readFile(resolvedPath, 'utf8');
   } catch (error) {
     throw new SkillMetadataError(
       'skill-file-unreadable',
@@ -135,6 +144,9 @@ const isMapping = (value: unknown): value is Record<string, unknown> =>
 
 const errorCode = (error: unknown): unknown =>
   isMapping(error) ? error.code : undefined;
+
+const isWithinRoot = (root: string, candidate: string): boolean =>
+  candidate === root || candidate.startsWith(`${root}${path.sep}`);
 
 const validateOpenAiMetadata = (
   value: unknown,
@@ -220,10 +232,14 @@ export const suggestedPrompt = (title: string, description: string): string => {
 
 export const parseSkillDirectory = async (
   directory: string,
+  options: ParseSkillDirectoryOptions = {},
 ): Promise<ParsedSkill> => {
   const warnings: string[] = [];
+  const allowedRoot = options.allowedRoot
+    ? await realpath(options.allowedRoot)
+    : undefined;
   const folderName = path.basename(path.resolve(directory));
-  const frontmatter = await readSkillFrontmatter(directory);
+  const frontmatter = await readSkillFrontmatter(directory, allowedRoot);
   const skillName = nonEmptyString(frontmatter.name);
   const canonicalName = skillName ?? folderName;
   const skillDescription = nonEmptyString(frontmatter.description);
@@ -246,7 +262,14 @@ export const parseSkillDirectory = async (
   const openAiPath = path.join(directory, 'agents', 'openai.yaml');
   let openAiSource: string | undefined;
   try {
-    openAiSource = await readFile(openAiPath, 'utf8');
+    const resolvedOpenAiPath = await realpath(openAiPath);
+    if (allowedRoot && !isWithinRoot(allowedRoot, resolvedOpenAiPath)) {
+      warnings.push(
+        'Optional agents/openai.yaml resolves outside the allowed root; ignoring its UI metadata.',
+      );
+    } else {
+      openAiSource = await readFile(resolvedOpenAiPath, 'utf8');
+    }
   } catch (error) {
     const code = errorCode(error);
     warnings.push(

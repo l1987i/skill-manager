@@ -1,0 +1,4 @@
+interface:
+  display_name: Conflict Title A
+  short_description: Conflict description A.
+  default_prompt: Conflict prompt A.

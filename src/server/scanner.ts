@@ -39,6 +39,14 @@ interface RecordSelections {
   prompt: FieldSelection;
 }
 
+type ConflictField =
+  | 'canonicalName'
+  | 'title'
+  | 'description'
+  | 'prompt';
+
+type ConflictValues = Record<ConflictField, Set<string>>;
+
 const normalizeIdentity = (name: string): string =>
   name
     .normalize('NFKC')
@@ -47,18 +55,27 @@ const normalizeIdentity = (name: string): string =>
     .replace(/[\s_]+/g, '-')
     .replace(/-+/g, '-');
 
+const SYNTHETIC_ID_PREFIX = '__synthetic__:';
+
+const authoredIdentity = (name: string): string => {
+  const normalized = normalizeIdentity(name);
+  return normalized.startsWith(SYNTHETIC_ID_PREFIX)
+    ? `skill:${normalized}`
+    : normalized;
+};
+
 const sourceQualifiedIdentity = (
   prefix: 'invalid' | 'unnamed',
   kind: SourceKind,
   root: string,
   relativeCandidate: string,
 ): string => {
-  const base = `${prefix}:${kind}:${normalizeIdentity(relativeCandidate)}`;
-  const rootFingerprint = createHash('sha256')
+  const fingerprint = createHash('sha256')
     .update(root)
-    .digest('hex')
-    .slice(0, 10);
-  return `${base}:${rootFingerprint}`;
+    .update('\0')
+    .update(relativeCandidate)
+    .digest('hex');
+  return `${SYNTHETIC_ID_PREFIX}${prefix}:${kind}:${fingerprint}`;
 };
 
 const hasSkillFile = async (
@@ -81,6 +98,23 @@ const hasSkillFile = async (
   }
 };
 
+const filesystemErrorCode = (error: unknown): string =>
+  typeof error === 'object' &&
+  error !== null &&
+  'code' in error &&
+  typeof error.code === 'string'
+    ? error.code
+    : 'UNKNOWN';
+
+const unavailableSubtreeWarning = (
+  root: string,
+  directory: string,
+  error: unknown,
+): string => {
+  const relative = path.relative(root, directory) || '.';
+  return `${relative}: subtree is unavailable (${filesystemErrorCode(error)}).`;
+};
+
 const discoverSkillDirectories = async (
   directory: string,
   root: string,
@@ -88,13 +122,25 @@ const discoverSkillDirectories = async (
   entries?: Dirent[],
   visited = new Set<string>(),
 ): Promise<string[]> => {
-  const resolvedDirectory = await realpath(directory);
+  let resolvedDirectory: string;
+  try {
+    resolvedDirectory = await realpath(directory);
+  } catch (error) {
+    warnings.push(unavailableSubtreeWarning(root, directory, error));
+    return [];
+  }
   if (visited.has(resolvedDirectory)) return [];
   visited.add(resolvedDirectory);
   if (await hasSkillFile(directory, root, warnings)) return [directory];
 
-  const children =
-    entries ?? (await readdir(directory, { withFileTypes: true }));
+  let children: Dirent[];
+  try {
+    children =
+      entries ?? (await readdir(directory, { withFileTypes: true }));
+  } catch (error) {
+    warnings.push(unavailableSubtreeWarning(root, directory, error));
+    return [];
+  }
   const candidates: string[] = [];
   for (const child of [...children].sort((left, right) =>
     left.name.localeCompare(right.name),
@@ -127,7 +173,12 @@ const discoverSkillDirectories = async (
       );
       continue;
     }
-    if (!(await stat(target)).isDirectory()) continue;
+    try {
+      if (!(await stat(target)).isDirectory()) continue;
+    } catch (error) {
+      warnings.push(unavailableSubtreeWarning(root, childPath, error));
+      continue;
+    }
     candidates.push(
       ...(await discoverSkillDirectories(
         target,
@@ -224,14 +275,49 @@ const selectionsFor = (
   };
 };
 
-const conflictWarning = (
-  field: 'title' | 'description' | 'prompt',
-  left: string,
-  right: string,
-): string => {
-  const values = [left, right].sort();
-  const label = `${field.charAt(0).toUpperCase()}${field.slice(1)}`;
-  return `${label} conflict across sources: "${values[0]}" and "${values[1]}".`;
+const addConflictValues = (
+  values: ConflictValues | undefined,
+  parsed: ParsedSkill,
+): ConflictValues => {
+  const target =
+    values ??
+    {
+      canonicalName: new Set<string>(),
+      title: new Set<string>(),
+      description: new Set<string>(),
+      prompt: new Set<string>(),
+    };
+  target.canonicalName.add(parsed.canonicalName);
+  target.title.add(parsed.title);
+  target.description.add(parsed.description);
+  target.prompt.add(parsed.prompt.text);
+  return target;
+};
+
+const conflictWarningsFor = (values: ConflictValues | undefined): string[] => {
+  if (!values) return [];
+  const labels: Record<ConflictField, string> = {
+    canonicalName: 'Canonical name',
+    title: 'Title',
+    description: 'Description',
+    prompt: 'Prompt',
+  };
+  const fields: ConflictField[] = [
+    'canonicalName',
+    'title',
+    'description',
+    'prompt',
+  ];
+  return fields.flatMap((field) => {
+    const distinct = [...values[field]].sort();
+    return distinct.length > 1
+      ? [
+          `${labels[field]} conflict across sources: ${distinct
+            .map((value) => JSON.stringify(value))
+            .join(', ')}.`,
+        ]
+      : [];
+  });
 };
 
 export const scanRoots = async (
@@ -240,6 +326,7 @@ export const scanRoots = async (
   const scannedAt = new Date().toISOString();
   const records = new Map<string, SkillRecord>();
   const selections = new Map<string, RecordSelections>();
+  const conflictValues = new Map<string, ConflictValues>();
   const rootResults: ScanRootResult[] = [];
   const snapshotWarnings: string[] = [];
 
@@ -289,7 +376,7 @@ export const scanRoots = async (
 
       let parsed;
       try {
-        parsed = await parseSkillDirectory(directory);
+        parsed = await parseSkillDirectory(directory, { allowedRoot: root });
       } catch (error) {
         const message =
           error instanceof Error ? error.message : 'Unknown metadata error.';
@@ -332,11 +419,9 @@ export const scanRoots = async (
         continue;
       }
       const hasAuthoredName = parsed.provenance.title !== 'directory';
-      const relativeCandidate = normalizeIdentity(
-        path.relative(root, directory),
-      );
+      const relativeCandidate = path.relative(root, directory);
       const id = hasAuthoredName
-        ? normalizeIdentity(parsed.canonicalName)
+        ? authoredIdentity(parsed.canonicalName)
         : sourceQualifiedIdentity(
             'unnamed',
             descriptor.kind,
@@ -362,26 +447,11 @@ export const scanRoots = async (
         descriptor.kind,
         source.path,
       );
+      conflictValues.set(
+        id,
+        addConflictValues(conflictValues.get(id), parsed),
+      );
       if (existing) {
-        if (existing.title !== parsed.title) {
-          existing.warnings.push(
-            conflictWarning('title', existing.title, parsed.title),
-          );
-        }
-        if (existing.description !== parsed.description) {
-          existing.warnings.push(
-            conflictWarning(
-              'description',
-              existing.description,
-              parsed.description,
-            ),
-          );
-        }
-        if (existing.prompt.text !== parsed.prompt.text) {
-          existing.warnings.push(
-            conflictWarning('prompt', existing.prompt.text, parsed.prompt.text),
-          );
-        }
         existing.sources.push(source);
         existing.warnings.push(...parsed.warnings);
         const selected = selections.get(id);
@@ -451,6 +521,7 @@ export const scanRoots = async (
     left.id.localeCompare(right.id),
   );
   for (const skill of skills) {
+    skill.warnings.push(...conflictWarningsFor(conflictValues.get(skill.id)));
     skill.warnings = [...new Set(skill.warnings)].sort();
     skill.sources.sort(
       (left, right) =>

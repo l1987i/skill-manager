@@ -1,4 +1,11 @@
-import { mkdtemp, mkdir, symlink, writeFile } from 'node:fs/promises';
+import {
+  chmod,
+  mkdtemp,
+  mkdir,
+  rm,
+  symlink,
+  writeFile,
+} from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 
@@ -35,16 +42,21 @@ describe('scanRoots', () => {
       { kind: 'codex', path: fixture('mixed') },
     ]);
 
-    expect(snapshot.skills.map((skill) => skill.id)[0]).toBe('healthy-skill');
-    expect(snapshot.skills.map((skill) => skill.id)[1]).toMatch(
-      /^invalid:codex:malformed:[0-9a-f]{10}$/,
+    const healthy = snapshot.skills.find(
+      (skill) => skill.id === 'healthy-skill',
     );
-    expect(snapshot.skills[0]?.sources[0]?.healthy).toBe(true);
-    expect(snapshot.skills[1]).toMatchObject({
+    const malformed = snapshot.skills.find((skill) =>
+      skill.id.startsWith('__synthetic__:invalid:codex:'),
+    );
+    expect(malformed?.id).toMatch(
+      /^__synthetic__:invalid:codex:[0-9a-f]{64}$/,
+    );
+    expect(healthy?.sources[0]?.healthy).toBe(true);
+    expect(malformed).toMatchObject({
       canonicalName: 'malformed',
       sources: [{ kind: 'codex', healthy: false }],
     });
-    expect(snapshot.skills[1]?.warnings.join(' ')).toMatch(
+    expect(malformed?.warnings.join(' ')).toMatch(
       /invalid.*frontmatter/i,
     );
     expect(snapshot.roots[0]).toMatchObject({ healthy: false });
@@ -145,10 +157,10 @@ describe('scanRoots', () => {
     ]);
 
     expect(snapshot.skills.map((skill) => skill.id)[0]).toMatch(
-      /^unnamed:agents:unnamed:[0-9a-f]{10}$/,
+      /^__synthetic__:unnamed:agents:[0-9a-f]{64}$/,
     );
     expect(snapshot.skills.map((skill) => skill.id)[1]).toMatch(
-      /^unnamed:codex:unnamed:[0-9a-f]{10}$/,
+      /^__synthetic__:unnamed:codex:[0-9a-f]{64}$/,
     );
     expect(
       snapshot.skills.every(
@@ -229,6 +241,37 @@ describe('scanRoots', () => {
     ]);
   });
 
+  it('generates complete conflict warnings independently of root order', async () => {
+    const a = { kind: 'codex', path: fixture('conflict-a') } as const;
+    const b = { kind: 'agents', path: fixture('conflict-b') } as const;
+    const c = { kind: 'cc-switch', path: fixture('conflict-c') } as const;
+    const permutations = [
+      [a, b, c],
+      [a, c, b],
+      [b, a, c],
+      [b, c, a],
+      [c, a, b],
+      [c, b, a],
+    ];
+
+    const records = await Promise.all(
+      permutations.map(async (roots) => (await scanRoots(roots)).skills[0]),
+    );
+
+    for (const record of records.slice(1)) {
+      expect(record).toEqual(records[0]);
+    }
+    const conflictWarnings =
+      records[0]?.warnings.filter((warning) =>
+        /conflict across sources/i.test(warning),
+      ) ?? [];
+    expect(conflictWarnings).toHaveLength(4);
+    expect(conflictWarnings.join(' ')).toMatch(/canonical name conflict/i);
+    expect(conflictWarnings.join(' ')).toContain('Conflict Title A');
+    expect(conflictWarnings.join(' ')).toContain('Conflict Title B');
+    expect(conflictWarnings.join(' ')).toContain('Conflict Title C');
+  });
+
   it('does not merge folder-name fallbacks from two roots of the same kind', async () => {
     const snapshot = await scanRoots([
       { kind: 'custom', path: fixture('missing-name-codex') },
@@ -266,6 +309,28 @@ describe('scanRoots', () => {
     ).toBe(true);
   });
 
+  it('keeps normalized relative-path collisions in a disjoint synthetic namespace', async () => {
+    const snapshot = await scanRoots([
+      { kind: 'custom', path: fixture('synthetic-collision') },
+    ]);
+
+    expect(snapshot.skills).toHaveLength(2);
+    expect(snapshot.skills.map((skill) => skill.id)).toEqual([
+      expect.stringMatching(/^__synthetic__:unnamed:custom:[0-9a-f]{64}$/),
+      expect.stringMatching(/^__synthetic__:unnamed:custom:[0-9a-f]{64}$/),
+    ]);
+    expect(new Set(snapshot.skills.map((skill) => skill.id)).size).toBe(2);
+    expect(snapshot.skills.map((skill) => skill.title).sort()).toEqual([
+      'foo-bar',
+      'foo_bar',
+    ]);
+    expect(
+      snapshot.skills.every(
+        (skill) => !skill.id.includes(fixture('synthetic-collision')),
+      ),
+    ).toBe(true);
+  });
+
   it.skipIf(process.platform === 'win32')(
     'does not parse a SKILL.md symlink that escapes the configured root',
     async () => {
@@ -289,6 +354,82 @@ describe('scanRoots', () => {
       expect(snapshot.roots[0]?.warnings.join(' ')).toMatch(
         /SKILL\.md.*outside|SKILL\.md.*escape/i,
       );
+    },
+  );
+
+  it.skipIf(process.platform === 'win32')(
+    'ignores optional metadata symlinked outside the configured root',
+    async () => {
+      const temporary = await mkdtemp(
+        path.join(os.tmpdir(), 'scanner-metadata-link-'),
+      );
+      try {
+        const root = path.join(temporary, 'root');
+        const directory = path.join(root, 'safe-skill');
+        const agentsDirectory = path.join(directory, 'agents');
+        const outsideMetadata = path.join(temporary, 'outside-openai.yaml');
+        await mkdir(agentsDirectory, { recursive: true });
+        await writeFile(
+          path.join(directory, 'SKILL.md'),
+          '---\nname: Safe Skill\ndescription: Safe in-root description.\n---\n',
+        );
+        await writeFile(
+          outsideMetadata,
+          'interface:\n  display_name: Escaped Title\n  default_prompt: Escaped prompt.\n',
+        );
+        await symlink(
+          outsideMetadata,
+          path.join(agentsDirectory, 'openai.yaml'),
+        );
+
+        const snapshot = await scanRoots([{ kind: 'custom', path: root }]);
+
+        expect(snapshot.skills[0]).toMatchObject({
+          title: 'Safe Skill',
+          description: 'Safe in-root description.',
+          prompt: { generated: true },
+        });
+        expect(snapshot.skills[0]?.sources[0]?.warnings.join(' ')).toMatch(
+          /openai\.yaml.*outside|openai\.yaml.*escape/i,
+        );
+      } finally {
+        await rm(temporary, { recursive: true, force: true });
+      }
+    },
+  );
+
+  it.skipIf(process.platform === 'win32')(
+    'isolates unreadable subtrees and continues healthy siblings',
+    async () => {
+      const temporary = await mkdtemp(
+        path.join(os.tmpdir(), 'scanner-subtree-'),
+      );
+      const root = path.join(temporary, 'root');
+      const problem = path.join(root, 'a-problem');
+      try {
+        const healthy = path.join(root, 'z-healthy');
+        await mkdir(problem, { recursive: true });
+        await mkdir(healthy, { recursive: true });
+        await writeFile(
+          path.join(healthy, 'SKILL.md'),
+          '---\nname: Surviving Skill\ndescription: Healthy sibling.\n---\n',
+        );
+        await chmod(problem, 0o000);
+
+        const snapshot = await scanRoots([{ kind: 'custom', path: root }]);
+
+        expect(snapshot.skills.map((skill) => skill.id)).toEqual([
+          'surviving-skill',
+        ]);
+        expect(snapshot.roots[0]?.healthy).toBe(false);
+        expect(snapshot.roots[0]?.warnings).toContain(
+          'a-problem: subtree is unavailable (EACCES).',
+        );
+        expect(snapshot.roots[0]?.warnings.join(' ')).not.toContain(root);
+      } finally {
+        await chmod(problem, 0o700).catch(() => undefined);
+        await rm(temporary, { recursive: true, force: true });
+      }
     },
   );
 });
