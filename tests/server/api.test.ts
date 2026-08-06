@@ -142,7 +142,10 @@ describe('skill manager API request perimeter', () => {
       .set('Host', 'localhost:43127');
 
     expect(response.status).toBe(200);
-    expect(response.body).toEqual({ status: 'ok' });
+    expect(response.body).toEqual({
+      service: 'codex-skill-manager',
+      status: 'ok',
+    });
   });
 
   it('recognizes only loopback remote addresses', () => {

@@ -2,11 +2,14 @@ import { execFile } from 'node:child_process';
 import {
   access,
   chmod,
+  copyFile,
   mkdir,
   mkdtemp,
   readFile,
   realpath,
+  rename,
   stat,
+  symlink,
   writeFile,
 } from 'node:fs/promises';
 import os from 'node:os';
@@ -31,9 +34,11 @@ const taskMessage = path.join(
 interface Fixture {
   appSupportDirectory: string;
   callsPath: string;
+  fakeBin: string;
   homeDirectory: string;
   installPath: string;
   launchAgentsDirectory: string;
+  launchStatePath: string;
   plistPath: string;
   projectRoot: string;
   uninstallPath: string;
@@ -62,6 +67,7 @@ const makeFixture = async (): Promise<Fixture> => {
   const scriptsDirectory = path.join(projectRoot, 'scripts');
   const fakeBin = path.join(temporaryRoot, 'fake bin');
   const callsPath = path.join(temporaryRoot, 'calls.log');
+  const launchStatePath = path.join(temporaryRoot, 'launch-state');
   const installPath = path.join(scriptsDirectory, 'install-service.sh');
   const uninstallPath = path.join(scriptsDirectory, 'uninstall-service.sh');
 
@@ -77,19 +83,100 @@ const makeFixture = async (): Promise<Fixture> => {
 
   await makeExecutable(
     path.join(fakeBin, 'node'),
-    '#!/bin/bash\nif [[ "${1:-}" == "--version" ]]; then echo v22.12.0; fi\n',
+    `#!/bin/bash
+if [[ "\${1:-}" == "--version" ]]; then
+  printf '%s\\n' "\${FAKE_NODE_VERSION:-v22.12.0}"
+  exit 0
+fi
+exec "$REAL_NODE" "$@"
+`,
   );
   await makeExecutable(
     path.join(fakeBin, 'npm'),
-    '#!/bin/bash\nprintf "npm" >> "$CALLS_PATH"\nprintf " <%s>" "$@" >> "$CALLS_PATH"\nprintf "\\n" >> "$CALLS_PATH"\n',
+    `#!/bin/bash
+printf 'npm' >> "$CALLS_PATH"
+printf ' <%s>' "$@" >> "$CALLS_PATH"
+printf '\\n' >> "$CALLS_PATH"
+if [[ "\${1:-}" == 'ci' && "\${FAKE_NPM_CI_FAIL:-0}" == '1' ]]; then exit 71; fi
+if [[ "\${1:-}" == 'run' && "\${2:-}" == 'build' ]]; then
+  if [[ "\${FAKE_NPM_BUILD_FAIL:-0}" == '1' ]]; then exit 72; fi
+  if [[ "\${FAKE_REMOVE_DIST:-0}" == '1' ]]; then rm -f "$PWD/dist/server/index.js"; fi
+fi
+`,
   );
   await makeExecutable(
     path.join(fakeBin, 'launchctl'),
-    '#!/bin/bash\nprintf "launchctl" >> "$CALLS_PATH"\nprintf " <%s>" "$@" >> "$CALLS_PATH"\nprintf "\\n" >> "$CALLS_PATH"\n',
+    `#!/bin/bash
+set -u
+printf 'launchctl' >> "$CALLS_PATH"
+printf ' <%s>' "$@" >> "$CALLS_PATH"
+printf '\\n' >> "$CALLS_PATH"
+
+maybe_swap_plist() {
+  if [[ -n "\${FAKE_SWAP_SOURCE:-}" && -n "\${FAKE_SWAP_DONE:-}" &&
+        ! -e "$FAKE_SWAP_DONE" ]]; then
+    rm -f -- "$PLIST_UNDER_TEST"
+    cp -- "$FAKE_SWAP_SOURCE" "$PLIST_UNDER_TEST"
+    touch "$FAKE_SWAP_DONE"
+  fi
+}
+
+consume_failure() {
+  local counter_path="\${1:-}"
+  if [[ -n "$counter_path" && -f "$counter_path" ]]; then
+    local remaining
+    remaining="$(<"$counter_path")"
+    if (( remaining > 0 )); then
+      printf '%s\\n' "$((remaining - 1))" > "$counter_path"
+      return 0
+    fi
+  fi
+  return 1
+}
+
+case "\${1:-}" in
+  print)
+    maybe_swap_plist
+    if [[ "\${FAKE_LAUNCH_PRINT_FAIL:-0}" == '1' ]]; then exit 75; fi
+    [[ -f "$LAUNCH_STATE_PATH" ]] && exit 0
+    exit 113
+    ;;
+  bootout)
+    maybe_swap_plist
+    if [[ "\${FAKE_LAUNCH_BOOTOUT_FAIL:-0}" == '1' ]]; then exit 76; fi
+    if [[ -f "$LAUNCH_STATE_PATH" ]]; then rm -f "$LAUNCH_STATE_PATH"; exit 0; fi
+    exit 113
+    ;;
+  bootstrap)
+    if [[ "\${FAKE_LAUNCH_BOOTSTRAP_FAIL:-0}" == '1' ]] ||
+       consume_failure "\${FAKE_LAUNCH_BOOTSTRAP_FAILURES_PATH:-}"; then
+      exit 77
+    fi
+    [[ -f "\${3:-}" ]] || exit 78
+    [[ ! -f "$LAUNCH_STATE_PATH" ]] || exit 82
+    printf 'loaded\\n' > "$LAUNCH_STATE_PATH"
+    ;;
+  kickstart)
+    if [[ "\${FAKE_LAUNCH_KICKSTART_FAIL:-0}" == '1' ]]; then exit 79; fi
+    [[ -f "$LAUNCH_STATE_PATH" ]] || exit 80
+    ;;
+  *) exit 81 ;;
+esac
+`,
   );
   await makeExecutable(
     path.join(fakeBin, 'curl'),
-    '#!/bin/bash\nprintf "curl" >> "$CALLS_PATH"\nprintf " <%s>" "$@" >> "$CALLS_PATH"\nprintf "\\n" >> "$CALLS_PATH"\nexit "${FAKE_CURL_EXIT:-0}"\n',
+    `#!/bin/bash
+printf 'curl' >> "$CALLS_PATH"
+printf ' <%s>' "$@" >> "$CALLS_PATH"
+printf '\\n' >> "$CALLS_PATH"
+if [[ "\${FAKE_CURL_EXIT:-0}" != '0' ]]; then exit "$FAKE_CURL_EXIT"; fi
+if [[ -n "\${FAKE_CURL_BODY+x}" ]]; then
+  printf '%s' "$FAKE_CURL_BODY"
+else
+  printf '%s' '{"service":"codex-skill-manager","status":"ok"}'
+fi
+`,
   );
 
   const launchAgentsDirectory = path.join(homeDirectory, 'Library/LaunchAgents');
@@ -99,9 +186,11 @@ const makeFixture = async (): Promise<Fixture> => {
       'Library/Application Support/Codex Skill Manager',
     ),
     callsPath,
+    fakeBin,
     homeDirectory,
     installPath,
     launchAgentsDirectory,
+    launchStatePath,
     plistPath: path.join(
       launchAgentsDirectory,
       'com.openai.codex-skill-manager.plist',
@@ -115,16 +204,22 @@ const runScript = async (
   fixture: Fixture,
   scriptPath: string,
   args: string[] = [],
+  environment: Record<string, string> = {},
 ) => {
-  const fakeBin = path.join(path.dirname(fixture.callsPath), 'fake bin');
   try {
     const result = await execFileAsync(scriptPath, args, {
       cwd: fixture.projectRoot,
       env: {
         ...process.env,
+        ...environment,
         CALLS_PATH: fixture.callsPath,
         HOME: fixture.homeDirectory,
-        PATH: `${fakeBin}:/usr/bin:/bin:/usr/sbin:/sbin`,
+        LAUNCH_STATE_PATH: fixture.launchStatePath,
+        PATH: `${fixture.fakeBin}:/usr/bin:/bin:/usr/sbin:/sbin`,
+        PLIST_UNDER_TEST: fixture.plistPath,
+        REAL_NODE: process.execPath,
+        SKILL_MANAGER_TEST_HEALTH_ATTEMPTS: '2',
+        SKILL_MANAGER_TEST_HEALTH_INTERVAL: '0',
       },
     });
     return { ...result, exitCode: 0 };
@@ -194,15 +289,17 @@ describe('service script contracts', () => {
     expect(install).toContain('com.openai.codex-skill-manager');
     expect(uninstall).toContain('com.openai.codex-skill-manager');
     expect(install).toContain('43127');
-    expect(install).toContain('Library/LaunchAgents');
-    expect(install).toContain('Library/Application Support/Codex Skill Manager');
+    expect(install).toContain('LIBRARY_DIRECTORY="$REAL_HOME/Library"');
+    expect(install).toContain('LAUNCH_AGENTS_DIRECTORY="$LIBRARY_DIRECTORY/LaunchAgents"');
+    expect(install).toContain('APPLICATION_SUPPORT_PARENT="$LIBRARY_DIRECTORY/Application Support"');
+    expect(install).toContain('APP_SUPPORT_DIRECTORY="$APPLICATION_SUPPORT_PARENT/Codex Skill Manager"');
     expect(install).toContain('plutil');
     expect(install).toContain('npm ci');
     expect(install).toContain('npm run build');
     expect(install).toContain('dist/server/index.js');
     expect(install).toContain('/api/health');
-    expect(install).toContain('for _attempt in {1..30}');
-    expect(install).toContain('sleep 0.2');
+    expect(install).toContain("${SKILL_MANAGER_TEST_HEALTH_ATTEMPTS:-30}");
+    expect(install).toContain("${SKILL_MANAGER_TEST_HEALTH_INTERVAL:-0.2}");
     expect(install).toMatch(/launchctl bootstrap/);
     expect(install).toMatch(/launchctl bootout/);
     expect(install).toContain('gui/$UID');
@@ -235,6 +332,11 @@ describe('install-service.sh', () => {
 
     const plist = await readPlist(fixture.plistPath);
     const resolvedProjectRoot = await realpath(fixture.projectRoot);
+    const resolvedHomeDirectory = await realpath(fixture.homeDirectory);
+    const resolvedAppSupportDirectory = path.join(
+      resolvedHomeDirectory,
+      'Library/Application Support/Codex Skill Manager',
+    );
     const fakeNode = path.join(path.dirname(fixture.callsPath), 'fake bin/node');
     expect(plist).toMatchObject({
       KeepAlive: { SuccessfulExit: false },
@@ -245,11 +347,11 @@ describe('install-service.sh', () => {
       ],
       RunAtLoad: true,
       StandardErrorPath: path.join(
-        fixture.appSupportDirectory,
+        resolvedAppSupportDirectory,
         'service.err.log',
       ),
       StandardOutPath: path.join(
-        fixture.appSupportDirectory,
+        resolvedAppSupportDirectory,
         'service.out.log',
       ),
       WorkingDirectory: resolvedProjectRoot,
@@ -310,6 +412,233 @@ describe('install-service.sh', () => {
     expect(result.stderr).toMatch(/损坏|corrupt/i);
     expect(await readFile(fixture.plistPath, 'utf8')).toBe('not a plist');
     expect(await exists(fixture.callsPath)).toBe(false);
+  });
+
+  it('rejects Node versions below 22.12 before dependency installation', async () => {
+    const fixture = await makeFixture();
+
+    const result = await runScript(fixture, fixture.installPath, [], {
+      FAKE_NODE_VERSION: 'v22.11.9',
+    });
+
+    expect(result.exitCode).not.toBe(0);
+    expect(result.stderr).toContain('22.12');
+    expect(await exists(fixture.callsPath)).toBe(false);
+    expect(await exists(fixture.plistPath)).toBe(false);
+  });
+
+  it.each([
+    ['npm ci', { FAKE_NPM_CI_FAIL: '1' }],
+    ['npm run build', { FAKE_NPM_BUILD_FAIL: '1' }],
+  ])('%s failure aborts before publishing a plist', async (_name, environment) => {
+    const fixture = await makeFixture();
+
+    const result = await runScript(
+      fixture,
+      fixture.installPath,
+      [],
+      environment,
+    );
+
+    expect(result.exitCode).not.toBe(0);
+    expect(await exists(fixture.plistPath)).toBe(false);
+    expect(await exists(fixture.launchStatePath)).toBe(false);
+  });
+
+  it('rejects a missing server artifact after a successful fake build', async () => {
+    const fixture = await makeFixture();
+
+    const result = await runScript(fixture, fixture.installPath, [], {
+      FAKE_REMOVE_DIST: '1',
+    });
+
+    expect(result.exitCode).not.toBe(0);
+    expect(result.stderr).toMatch(/构建产物|dist\/server\/index\.js/);
+    expect(await exists(fixture.plistPath)).toBe(false);
+  });
+
+  it('builds before acquiring the manager lock and refuses lock contention', async () => {
+    const fixture = await makeFixture();
+    const lockPath = path.join(
+      fixture.launchAgentsDirectory,
+      '.com.openai.codex-skill-manager.lock',
+    );
+    await mkdir(lockPath, { recursive: true });
+
+    const result = await runScript(fixture, fixture.installPath);
+
+    expect(result.exitCode).not.toBe(0);
+    expect(await readFile(fixture.callsPath, 'utf8')).toContain('npm <run> <build>');
+    expect(await exists(fixture.plistPath)).toBe(false);
+    expect(await exists(lockPath)).toBe(true);
+  });
+
+  it('aborts an update before replacement when launchd state cannot be read', async () => {
+    const fixture = await makeFixture();
+    expect((await runScript(fixture, fixture.installPath)).exitCode).toBe(0);
+    const priorPlist = await readFile(fixture.plistPath, 'utf8');
+
+    const result = await runScript(fixture, fixture.installPath, [], {
+      FAKE_LAUNCH_PRINT_FAIL: '1',
+    });
+
+    expect(result.exitCode).not.toBe(0);
+    expect(await readFile(fixture.plistPath, 'utf8')).toBe(priorPlist);
+    expect(await exists(fixture.launchStatePath)).toBe(true);
+  });
+
+  it('aborts an update before replacement when the loaded job cannot be booted out', async () => {
+    const fixture = await makeFixture();
+    expect((await runScript(fixture, fixture.installPath)).exitCode).toBe(0);
+    const priorPlist = await readFile(fixture.plistPath, 'utf8');
+
+    const result = await runScript(fixture, fixture.installPath, [], {
+      FAKE_LAUNCH_BOOTOUT_FAIL: '1',
+    });
+
+    expect(result.exitCode).not.toBe(0);
+    expect(await readFile(fixture.plistPath, 'utf8')).toBe(priorPlist);
+    expect(await exists(fixture.launchStatePath)).toBe(true);
+  });
+
+  it('rolls a fresh install back when bootstrap fails', async () => {
+    const fixture = await makeFixture();
+
+    const result = await runScript(fixture, fixture.installPath, [], {
+      FAKE_LAUNCH_BOOTSTRAP_FAIL: '1',
+    });
+
+    expect(result.exitCode).not.toBe(0);
+    expect(await exists(fixture.plistPath)).toBe(false);
+    expect(await exists(fixture.launchStatePath)).toBe(false);
+    expect(await exists(fixture.appSupportDirectory)).toBe(true);
+  });
+
+  it('rolls a fresh install back when kickstart fails', async () => {
+    const fixture = await makeFixture();
+
+    const result = await runScript(fixture, fixture.installPath, [], {
+      FAKE_LAUNCH_KICKSTART_FAIL: '1',
+    });
+
+    expect(result.exitCode).not.toBe(0);
+    expect(await exists(fixture.plistPath)).toBe(false);
+    expect(await exists(fixture.launchStatePath)).toBe(false);
+  });
+
+  it('restores the prior owned plist and loaded job when an update bootstrap fails once', async () => {
+    const fixture = await makeFixture();
+    expect((await runScript(fixture, fixture.installPath)).exitCode).toBe(0);
+    await execFileAsync('/usr/bin/plutil', [
+      '-insert',
+      'PriorRevision',
+      '-string',
+      'keep-me',
+      fixture.plistPath,
+    ]);
+    const priorPlist = await readFile(fixture.plistPath, 'utf8');
+    const failuresPath = path.join(path.dirname(fixture.callsPath), 'failures');
+    await writeFile(failuresPath, '1\n');
+
+    const result = await runScript(fixture, fixture.installPath, [], {
+      FAKE_LAUNCH_BOOTSTRAP_FAILURES_PATH: failuresPath,
+    });
+
+    expect(result.exitCode).not.toBe(0);
+    expect(await readFile(fixture.plistPath, 'utf8')).toBe(priorPlist);
+    expect(await exists(fixture.launchStatePath)).toBe(true);
+  });
+
+  it.each([
+    ['another local service', { FAKE_CURL_BODY: '{"status":"ok","service":"other"}' }],
+    ['an unavailable endpoint', { FAKE_CURL_EXIT: '7' }],
+  ])('rejects health from %s and rolls the fresh install back', async (_name, environment) => {
+    const fixture = await makeFixture();
+
+    const result = await runScript(
+      fixture,
+      fixture.installPath,
+      [],
+      environment,
+    );
+
+    expect(result.exitCode).not.toBe(0);
+    expect(await exists(fixture.plistPath)).toBe(false);
+    expect(await exists(fixture.launchStatePath)).toBe(false);
+  }, 15_000);
+
+  it('detects an owned plist inode swap before update replacement', async () => {
+    const fixture = await makeFixture();
+    expect((await runScript(fixture, fixture.installPath)).exitCode).toBe(0);
+    const swapSource = path.join(path.dirname(fixture.callsPath), 'swap.plist');
+    const swapDone = path.join(path.dirname(fixture.callsPath), 'swap.done');
+    await copyFile(fixture.plistPath, swapSource);
+
+    const result = await runScript(fixture, fixture.installPath, [], {
+      FAKE_SWAP_DONE: swapDone,
+      FAKE_SWAP_SOURCE: swapSource,
+    });
+
+    expect(result.exitCode).not.toBe(0);
+    expect(await exists(fixture.plistPath)).toBe(true);
+    expect(await readFile(fixture.plistPath, 'utf8')).toBe(
+      await readFile(swapSource, 'utf8'),
+    );
+  });
+
+  it.each(['LaunchAgents', 'Application Support', 'manager directory'])(
+    'rejects a symlinked real-home %s boundary without touching its target',
+    async (boundary) => {
+      const fixture = await makeFixture();
+      const outside = path.join(
+        path.dirname(fixture.callsPath),
+        `outside ${boundary}`,
+      );
+      const sentinel = path.join(outside, 'sentinel');
+      await mkdir(outside, { recursive: true });
+      await writeFile(sentinel, 'safe');
+      await mkdir(path.join(fixture.homeDirectory, 'Library'), {
+        recursive: true,
+      });
+
+      if (boundary === 'LaunchAgents') {
+        await symlink(outside, fixture.launchAgentsDirectory, 'dir');
+      } else if (boundary === 'Application Support') {
+        await symlink(
+          outside,
+          path.join(fixture.homeDirectory, 'Library/Application Support'),
+          'dir',
+        );
+      } else {
+        await mkdir(
+          path.join(fixture.homeDirectory, 'Library/Application Support'),
+          { recursive: true },
+        );
+        await symlink(outside, fixture.appSupportDirectory, 'dir');
+      }
+
+      const result = await runScript(fixture, fixture.installPath);
+
+      expect(result.exitCode).not.toBe(0);
+      expect(await readFile(sentinel, 'utf8')).toBe('safe');
+      expect(await exists(path.join(outside, 'com.openai.codex-skill-manager.plist'))).toBe(false);
+    },
+  );
+
+  it('rejects a symlinked plist without replacing it or stopping the job', async () => {
+    const fixture = await makeFixture();
+    expect((await runScript(fixture, fixture.installPath)).exitCode).toBe(0);
+    const outsidePlist = path.join(path.dirname(fixture.callsPath), 'outside.plist');
+    await rename(fixture.plistPath, outsidePlist);
+    await symlink(outsidePlist, fixture.plistPath);
+
+    const result = await runScript(fixture, fixture.installPath);
+
+    expect(result.exitCode).not.toBe(0);
+    expect(await exists(fixture.launchStatePath)).toBe(true);
+    expect(await readFile(outsidePlist, 'utf8')).toContain(
+      'com.openai.codex-skill-manager',
+    );
   });
 });
 
@@ -388,5 +717,87 @@ describe('uninstall-service.sh', () => {
     expect(result.stderr).toMatch(/unknown|usage|未知|用法/i);
     expect(await exists(fixture.callsPath)).toBe(false);
     expect(await exists(fixture.launchAgentsDirectory)).toBe(false);
+  });
+
+  it('does not mutate files when launchd state cannot be read', async () => {
+    const fixture = await makeFixture();
+    expect((await runScript(fixture, fixture.installPath)).exitCode).toBe(0);
+    await writeFile(path.join(fixture.appSupportDirectory, 'service.out.log'), 'keep');
+    const priorPlist = await readFile(fixture.plistPath, 'utf8');
+
+    const result = await runScript(fixture, fixture.uninstallPath, [], {
+      FAKE_LAUNCH_PRINT_FAIL: '1',
+    });
+
+    expect(result.exitCode).not.toBe(0);
+    expect(await readFile(fixture.plistPath, 'utf8')).toBe(priorPlist);
+    expect(await readFile(path.join(fixture.appSupportDirectory, 'service.out.log'), 'utf8')).toBe('keep');
+    expect(await exists(fixture.launchStatePath)).toBe(true);
+  });
+
+  it('does not remove the plist or logs when a loaded job cannot be booted out', async () => {
+    const fixture = await makeFixture();
+    expect((await runScript(fixture, fixture.installPath)).exitCode).toBe(0);
+    await writeFile(path.join(fixture.appSupportDirectory, 'service.err.log'), 'keep');
+    const priorPlist = await readFile(fixture.plistPath, 'utf8');
+
+    const result = await runScript(fixture, fixture.uninstallPath, [], {
+      FAKE_LAUNCH_BOOTOUT_FAIL: '1',
+    });
+
+    expect(result.exitCode).not.toBe(0);
+    expect(await readFile(fixture.plistPath, 'utf8')).toBe(priorPlist);
+    expect(await readFile(path.join(fixture.appSupportDirectory, 'service.err.log'), 'utf8')).toBe('keep');
+    expect(await exists(fixture.launchStatePath)).toBe(true);
+  });
+
+  it('detects a plist inode swap before removal and leaves the replacement untouched', async () => {
+    const fixture = await makeFixture();
+    expect((await runScript(fixture, fixture.installPath)).exitCode).toBe(0);
+    const swapSource = path.join(path.dirname(fixture.callsPath), 'swap.plist');
+    const swapDone = path.join(path.dirname(fixture.callsPath), 'swap.done');
+    await copyFile(fixture.plistPath, swapSource);
+
+    const result = await runScript(fixture, fixture.uninstallPath, [], {
+      FAKE_SWAP_DONE: swapDone,
+      FAKE_SWAP_SOURCE: swapSource,
+    });
+
+    expect(result.exitCode).not.toBe(0);
+    expect(await readFile(fixture.plistPath, 'utf8')).toBe(
+      await readFile(swapSource, 'utf8'),
+    );
+  });
+
+  it('rejects purge through a symlinked manager data directory', async () => {
+    const fixture = await makeFixture();
+    expect((await runScript(fixture, fixture.installPath)).exitCode).toBe(0);
+    const outside = path.join(path.dirname(fixture.callsPath), 'outside data');
+    await rename(fixture.appSupportDirectory, outside);
+    await symlink(outside, fixture.appSupportDirectory, 'dir');
+    const sentinel = path.join(outside, 'user-data.json');
+    await writeFile(sentinel, '{"safe":true}');
+
+    const result = await runScript(fixture, fixture.uninstallPath, [
+      '--purge-data',
+    ]);
+
+    expect(result.exitCode).not.toBe(0);
+    expect(await readFile(sentinel, 'utf8')).toBe('{"safe":true}');
+    expect(await exists(fixture.launchStatePath)).toBe(true);
+  });
+
+  it('rejects a symlinked plist before unload or removal', async () => {
+    const fixture = await makeFixture();
+    expect((await runScript(fixture, fixture.installPath)).exitCode).toBe(0);
+    const outsidePlist = path.join(path.dirname(fixture.callsPath), 'outside.plist');
+    await rename(fixture.plistPath, outsidePlist);
+    await symlink(outsidePlist, fixture.plistPath);
+
+    const result = await runScript(fixture, fixture.uninstallPath);
+
+    expect(result.exitCode).not.toBe(0);
+    expect(await exists(fixture.launchStatePath)).toBe(true);
+    expect(await exists(outsidePlist)).toBe(true);
   });
 });

@@ -352,7 +352,7 @@ export const createApp = (deps: AppDependencies): express.Express => {
   };
 
   app.get('/api/health', (_request, response) => {
-    response.json({ status: 'ok' });
+    response.json({ service: 'codex-skill-manager', status: 'ok' });
   });
 
   app.get('/api/inventory', async (_request, response, next) => {
