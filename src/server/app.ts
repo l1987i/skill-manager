@@ -195,7 +195,11 @@ const classifyPath = (originalUrl: string): PathClassification => {
   ) {
     return { kind: 'invalid' };
   }
-  const firstSegment = decodedPath.slice(1).split('/', 1)[0] ?? '';
+  const decodedSegments = decodedPath.slice(1).split('/');
+  if (decodedSegments.some((segment) => segment === '.' || segment === '..')) {
+    return { kind: 'invalid' };
+  }
+  const firstSegment = decodedSegments[0] ?? '';
   if (firstSegment.toLowerCase() !== 'api') return { kind: 'static' };
   const canonical =
     rawPath === decodedPath &&
@@ -506,7 +510,7 @@ export const createApp = (deps: AppDependencies): express.Express => {
     });
     app.use(
       express.static(staticRoot, {
-        dotfiles: 'deny',
+        dotfiles: 'allow',
         fallthrough: true,
         index: false,
       }),

@@ -12,6 +12,7 @@ import {
   createTestStore,
   createTestStoreHarness,
   makeSnapshot,
+  rawGet,
   TEST_TOKEN,
 } from '../helpers/server-fakes.js';
 
@@ -1081,6 +1082,75 @@ describe('static client delivery', () => {
     expect(scan).toHaveBeenCalledTimes(1);
   });
 
+  it.each([
+    '/foo/..%2fapi/leak',
+    '/foo/%2e%2e%2fapi/leak',
+    '/foo/../api/leak',
+    '/foo/./api/leak',
+    '/foo/%2e/api/leak',
+    '/foo/%2E%2E/api/leak',
+    '/foo/.%2e/api/leak',
+    '/foo/%2e./api/leak',
+    '/api/../leak',
+    '/foo/..%2Fapi/leak?next=%2Fsafe',
+  ])('rejects decoded traversal segments before routing or static: %s', async (traversalPath) => {
+    const directory = await mkdtemp(path.join(os.tmpdir(), 'skill-client-'));
+    await mkdir(path.join(directory, 'api'));
+    await writeFile(path.join(directory, 'index.html'), '<html>Client</html>');
+    await writeFile(
+      path.join(directory, 'api', 'leak'),
+      '<html>static secret</html>',
+    );
+    const scan = vi.fn(async () => makeSnapshot());
+    const app = createApp({
+      token: TEST_TOKEN,
+      roots: [],
+      scan,
+      store: await createTestStore(),
+      staticClientPath: directory,
+    });
+
+    const response = await rawGet(app, traversalPath);
+
+    expect(response.status).toBe(400);
+    expect(response.type).toBe('application/json');
+    expect(response.headers['cache-control']).toBe('no-store');
+    expect(response.body.error).toEqual({
+      code: 'INVALID_PATH',
+      message: '请求路径格式无效。',
+    });
+    expect(response.text).not.toContain('static secret');
+    expect(scan).not.toHaveBeenCalled();
+  });
+
+  it('serves dotted filenames that are not traversal segments', async () => {
+    const directory = await mkdtemp(path.join(os.tmpdir(), 'skill-client-'));
+    await writeFile(path.join(directory, 'index.html'), '<html>Client</html>');
+    await writeFile(path.join(directory, 'app.min.js'), 'minified asset');
+    await writeFile(path.join(directory, '..name'), 'double-dot name');
+    const app = createApp({
+      token: TEST_TOKEN,
+      roots: [],
+      scan: async () => makeSnapshot(),
+      store: await createTestStore(),
+      staticClientPath: directory,
+    });
+
+    const minified = await request(app)
+      .get('/app.min.js')
+      .set('Host', 'localhost:43127');
+    const doubleDot = await request(app)
+      .get('/..name')
+      .set('Host', 'localhost:43127');
+
+    expect(minified.status).toBe(200);
+    expect(minified.text).toBe('minified asset');
+    expect(doubleDot.status).toBe(200);
+    expect(Buffer.from(doubleDot.body).toString('utf8')).toBe(
+      'double-dot name',
+    );
+  });
+
   it('keeps ordinary static query strings and Unicode filenames available', async () => {
     const directory = await mkdtemp(path.join(os.tmpdir(), 'skill-client-'));
     await writeFile(path.join(directory, 'index.html'), '<html>Client</html>');
@@ -1121,11 +1191,12 @@ describe('static client delivery', () => {
       staticClientPath: directory,
     });
 
-    const response = await request(app)
-      .get('/%2e%2e/secret.txt')
-      .set('Host', 'localhost:43127');
+    const response = await rawGet(app, '/%2e%2e/secret.txt');
 
-    expect(response.status).toBe(404);
+    expect(response.status).toBe(400);
+    expect(response.type).toBe('application/json');
+    expect(response.headers['cache-control']).toBe('no-store');
+    expect(response.body.error?.code).toBe('INVALID_PATH');
     expect(response.text).not.toContain('must remain private');
   });
 });
