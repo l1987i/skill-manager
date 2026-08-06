@@ -129,7 +129,7 @@ export interface ReorderCategoriesResponse {
 }
 
 export interface DeleteCategoryRequest {
-  replacementCategoryId: string | null;
+  confirm: boolean;
 }
 
 export interface DeleteCategoryResponse {
@@ -137,9 +137,7 @@ export interface DeleteCategoryResponse {
   updatedSkillIds: string[];
 }
 
-export interface RescanRequest {
-  roots?: string[];
-}
+export type RescanRequest = Record<string, never>;
 
 export interface RescanResponse {
   inventory: InventoryResponse;

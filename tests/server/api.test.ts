@@ -1,0 +1,650 @@
+import request from 'supertest';
+import { mkdir, mkdtemp, writeFile } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { describe, expect, it, vi } from 'vitest';
+
+import {
+  createApp,
+  isLoopbackAddress,
+} from '../../src/server/app.js';
+import {
+  createTestStore,
+  createTestStoreHarness,
+  makeSnapshot,
+  TEST_TOKEN,
+} from '../helpers/server-fakes.js';
+
+describe('skill manager API authentication', () => {
+  it('rejects a mutation without the manager token', async () => {
+    const store = await createTestStore();
+    const app = createApp({
+      token: TEST_TOKEN,
+      roots: [],
+      scan: async () => makeSnapshot(),
+      store,
+    });
+
+    const response = await request(app)
+      .patch('/api/skills/skill-one')
+      .set('Host', '127.0.0.1:43127')
+      .send({ favorite: true });
+
+    expect(response.status).toBe(403);
+    expect(response.body).toEqual({
+      error: { code: 'FORBIDDEN', message: '缺少或无效的访问凭证。' },
+    });
+  });
+
+  it('updates a discovered skill with the exact manager token', async () => {
+    const store = await createTestStore();
+    const app = createApp({
+      token: TEST_TOKEN,
+      roots: [],
+      scan: async () => makeSnapshot(),
+      store,
+    });
+
+    const response = await request(app)
+      .patch('/api/skills/skill-one')
+      .set('Host', '127.0.0.1:43127')
+      .set('x-skill-manager-token', TEST_TOKEN)
+      .send({ favorite: true });
+
+    expect(response.status).toBe(200);
+    expect(response.body.skill).toMatchObject({
+      id: 'skill-one',
+      favorite: true,
+    });
+    expect(response.body.userState).toMatchObject({
+      skillId: 'skill-one',
+      favorite: true,
+    });
+  });
+});
+
+describe('skill manager API request perimeter', () => {
+  it('reports health without requiring a mutation token', async () => {
+    const app = createApp({
+      token: TEST_TOKEN,
+      roots: [],
+      scan: async () => makeSnapshot(),
+      store: await createTestStore(),
+    });
+
+    const response = await request(app)
+      .get('/api/health')
+      .set('Host', 'localhost:43127');
+
+    expect(response.status).toBe(200);
+    expect(response.body).toEqual({ status: 'ok' });
+  });
+
+  it('recognizes only loopback remote addresses', () => {
+    expect(isLoopbackAddress('127.0.0.1')).toBe(true);
+    expect(isLoopbackAddress('::1')).toBe(true);
+    expect(isLoopbackAddress('::ffff:127.0.0.1')).toBe(true);
+    expect(isLoopbackAddress('192.168.1.20')).toBe(false);
+    expect(isLoopbackAddress(undefined)).toBe(false);
+  });
+
+  it('rejects a non-local Host header before API handling', async () => {
+    const app = createApp({
+      token: TEST_TOKEN,
+      roots: [],
+      scan: async () => makeSnapshot(),
+      store: await createTestStore(),
+    });
+
+    const response = await request(app)
+      .get('/api/health')
+      .set('Host', 'evil.example');
+
+    expect(response.status).toBe(403);
+    expect(response.body.error).toEqual({
+      code: 'INVALID_HOST',
+      message: '仅允许通过本机地址访问。',
+    });
+  });
+
+  it('allows a missing Origin but rejects a non-local Origin', async () => {
+    const app = createApp({
+      token: TEST_TOKEN,
+      roots: [],
+      scan: async () => makeSnapshot(),
+      store: await createTestStore(),
+    });
+
+    const missing = await request(app)
+      .get('/api/health')
+      .set('Host', '127.0.0.1:43127');
+    const foreign = await request(app)
+      .get('/api/health')
+      .set('Host', '127.0.0.1:43127')
+      .set('Origin', 'https://evil.example');
+
+    expect(missing.status).toBe(200);
+    expect(foreign.status).toBe(403);
+    expect(foreign.body.error.code).toBe('INVALID_ORIGIN');
+  });
+
+  it('allows only the fixed manager port for a local browser Origin', async () => {
+    const app = createApp({
+      token: TEST_TOKEN,
+      roots: [],
+      scan: async () => makeSnapshot(),
+      store: await createTestStore(),
+    });
+
+    const manager = await request(app)
+      .get('/api/health')
+      .set('Host', 'localhost:43127')
+      .set('Origin', 'http://localhost:43127');
+    const otherLocalApp = await request(app)
+      .get('/api/health')
+      .set('Host', 'localhost:43127')
+      .set('Origin', 'http://localhost:9999');
+
+    expect(manager.status).toBe(200);
+    expect(otherLocalApp.status).toBe(403);
+    expect(otherLocalApp.body.error.code).toBe('INVALID_ORIGIN');
+  });
+});
+
+describe('skill manager scan composition', () => {
+  it('maps an initial scanner exception to an actionable scan failure', async () => {
+    const app = createApp({
+      token: TEST_TOKEN,
+      roots: [],
+      scan: async () => Promise.reject(new Error('/private/root unavailable')),
+      store: await createTestStore(),
+    });
+
+    const response = await request(app)
+      .get('/api/inventory')
+      .set('Host', 'localhost:43127');
+
+    expect(response.status).toBe(503);
+    expect(response.body.error).toEqual({
+      code: 'SCAN_FAILED',
+      message: '扫描失败，请检查技能目录配置。',
+    });
+    expect(JSON.stringify(response.body)).not.toContain('/private/root');
+  });
+
+  it('scans once for initial inventory and merges saved user state', async () => {
+    const store = await createTestStore();
+    await store.reconcileSeenSkills(['skill-one']);
+    await store.updateSkill('skill-one', {
+      favorite: true,
+      note: 'saved note',
+    });
+    const scan = vi.fn(async () => makeSnapshot());
+    const app = createApp({ token: TEST_TOKEN, roots: [], scan, store });
+
+    const first = await request(app)
+      .get('/api/inventory')
+      .set('Host', '127.0.0.1:43127');
+    const second = await request(app)
+      .get('/api/inventory')
+      .set('Host', '127.0.0.1:43127');
+
+    expect(first.status).toBe(200);
+    expect(first.body.skills[0]).toMatchObject({
+      id: 'skill-one',
+      favorite: true,
+      note: 'saved note',
+    });
+    expect(second.status).toBe(200);
+    expect(scan).toHaveBeenCalledTimes(1);
+  });
+
+  it('deduplicates simultaneous initial scans', async () => {
+    const store = await createTestStore();
+    let release: ((snapshot: ReturnType<typeof makeSnapshot>) => void) | undefined;
+    const scan = vi.fn(
+      () =>
+        new Promise<ReturnType<typeof makeSnapshot>>((resolve) => {
+          release = resolve;
+        }),
+    );
+    const app = createApp({ token: TEST_TOKEN, roots: [], scan, store });
+
+    const first = request(app)
+      .get('/api/inventory')
+      .set('Host', '127.0.0.1:43127')
+      .then((response) => response);
+    const second = request(app)
+      .get('/api/inventory')
+      .set('Host', '127.0.0.1:43127')
+      .then((response) => response);
+    await vi.waitFor(() => expect(scan).toHaveBeenCalledTimes(1));
+    release?.(makeSnapshot());
+
+    expect((await first).status).toBe(200);
+    expect((await second).status).toBe(200);
+    expect(scan).toHaveBeenCalledTimes(1);
+  });
+
+  it('rescans on demand and returns the refreshed inventory', async () => {
+    const snapshots = [
+      makeSnapshot(),
+      makeSnapshot({ skills: [makeSnapshot().skills[0]!, makeSnapshot().skills[0]!] }),
+    ];
+    snapshots[1]!.skills[1] = {
+      ...snapshots[1]!.skills[1]!,
+      id: 'skill-two',
+      canonicalName: 'skill-two',
+      title: 'Skill Two',
+    };
+    const scan = vi.fn(async () => snapshots.shift()!);
+    const app = createApp({
+      token: TEST_TOKEN,
+      roots: [],
+      scan,
+      store: await createTestStore(),
+    });
+    await request(app)
+      .get('/api/inventory')
+      .set('Host', '127.0.0.1:43127');
+
+    const response = await request(app)
+      .post('/api/scan')
+      .set('Host', '127.0.0.1:43127')
+      .set('x-skill-manager-token', TEST_TOKEN)
+      .send({});
+
+    expect(response.status).toBe(200);
+    expect(response.body.inventory.skills.map(({ id }: { id: string }) => id)).toEqual([
+      'skill-one',
+      'skill-two',
+    ]);
+    expect(scan).toHaveBeenCalledTimes(2);
+  });
+
+  it('retains the last successful inventory when a rescan fails completely', async () => {
+    const scan = vi
+      .fn()
+      .mockResolvedValueOnce(makeSnapshot())
+      .mockRejectedValueOnce(new Error('/private/path must stay secret'));
+    const app = createApp({
+      token: TEST_TOKEN,
+      roots: [],
+      scan,
+      store: await createTestStore(),
+    });
+    await request(app)
+      .get('/api/inventory')
+      .set('Host', '127.0.0.1:43127');
+
+    const failed = await request(app)
+      .post('/api/scan')
+      .set('Host', '127.0.0.1:43127')
+      .set('x-skill-manager-token', TEST_TOKEN)
+      .send({});
+    const retained = await request(app)
+      .get('/api/inventory')
+      .set('Host', '127.0.0.1:43127');
+
+    expect(failed.status).toBe(503);
+    expect(failed.body.error).toEqual({
+      code: 'SCAN_FAILED',
+      message: '扫描失败，已保留上一次成功结果。',
+    });
+    expect(JSON.stringify(failed.body)).not.toContain('/private/path');
+    expect(failed.body.inventory.skills[0].id).toBe('skill-one');
+    expect(retained.status).toBe(200);
+    expect(retained.body.skills[0].id).toBe('skill-one');
+  });
+
+  it('accepts a partial-root warning as a successful snapshot', async () => {
+    const snapshot = makeSnapshot({
+      roots: [
+        makeSnapshot().roots[0]!,
+        {
+          kind: 'agents',
+          root: '/safe/missing-root',
+          healthy: false,
+          warnings: ['Root is unavailable.'],
+          skillIds: [],
+          scannedAt: '2026-08-07T00:00:00.000Z',
+        },
+      ],
+      warnings: ['agents root unavailable'],
+    });
+    const app = createApp({
+      token: TEST_TOKEN,
+      roots: [],
+      scan: async () => snapshot,
+      store: await createTestStore(),
+    });
+
+    const response = await request(app)
+      .get('/api/inventory')
+      .set('Host', 'localhost:43127');
+
+    expect(response.status).toBe(200);
+    expect(response.body.scan.warnings).toEqual(['agents root unavailable']);
+  });
+});
+
+describe('skill and category mutations', () => {
+  it.each([
+    ['POST', '/api/scan', {}],
+    ['POST', '/api/categories', { name: 'Product' }],
+    ['PATCH', '/api/categories/category-one', { name: 'Renamed' }],
+    ['PUT', '/api/categories/order', { orderedCategoryIds: [] }],
+    ['DELETE', '/api/categories/category-one', { confirm: true }],
+  ])('requires the manager token for %s %s', async (method, route, body) => {
+    const app = createApp({
+      token: TEST_TOKEN,
+      roots: [],
+      scan: async () => makeSnapshot(),
+      store: await createTestStore(),
+    });
+
+    const response = await request(app)
+      [method.toLowerCase() as 'post'](route)
+      .set('Host', '127.0.0.1:43127')
+      .send(body);
+
+    expect(response.status).toBe(403);
+    expect(response.body.error.code).toBe('FORBIDDEN');
+  });
+
+  it('creates and renames a category', async () => {
+    const app = createApp({
+      token: TEST_TOKEN,
+      roots: [],
+      scan: async () => makeSnapshot(),
+      store: await createTestStore(),
+    });
+
+    const created = await request(app)
+      .post('/api/categories')
+      .set('Host', '127.0.0.1:43127')
+      .set('x-skill-manager-token', TEST_TOKEN)
+      .send({ name: ' Product ' });
+    const renamed = await request(app)
+      .patch(`/api/categories/${String(created.body.category?.id)}`)
+      .set('Host', '127.0.0.1:43127')
+      .set('x-skill-manager-token', TEST_TOKEN)
+      .send({ name: 'Design' });
+
+    expect(created.status).toBe(201);
+    expect(created.body.category.name).toBe('Product');
+    expect(renamed.status).toBe(200);
+    expect(renamed.body.category).toMatchObject({
+      id: created.body.category.id,
+      name: 'Design',
+    });
+  });
+
+  it('reorders every existing category exactly once', async () => {
+    const store = await createTestStore();
+    const first = await store.createCategory('First');
+    const second = await store.createCategory('Second');
+    const app = createApp({
+      token: TEST_TOKEN,
+      roots: [],
+      scan: async () => makeSnapshot(),
+      store,
+    });
+
+    const valid = await request(app)
+      .put('/api/categories/order')
+      .set('Host', 'localhost:43127')
+      .set('x-skill-manager-token', TEST_TOKEN)
+      .send({ orderedCategoryIds: [second.id, first.id] });
+    const invalid = await request(app)
+      .put('/api/categories/order')
+      .set('Host', 'localhost:43127')
+      .set('x-skill-manager-token', TEST_TOKEN)
+      .send({ orderedCategoryIds: [first.id] });
+
+    expect(valid.status).toBe(200);
+    expect(valid.body.categories.map(({ id }: { id: string }) => id)).toEqual([
+      second.id,
+      first.id,
+    ]);
+    expect(invalid.status).toBe(400);
+    expect(invalid.body.error.code).toBe('INVALID_INPUT');
+  });
+
+  it('requires deletion confirmation and moves categorized skills to uncategorized', async () => {
+    const store = await createTestStore();
+    const category = await store.createCategory('Product');
+    await store.reconcileSeenSkills(['skill-one']);
+    await store.updateSkill('skill-one', { categoryId: category.id });
+    const app = createApp({
+      token: TEST_TOKEN,
+      roots: [],
+      scan: async () => makeSnapshot(),
+      store,
+    });
+
+    const unconfirmed = await request(app)
+      .delete(`/api/categories/${category.id}`)
+      .set('Host', 'localhost:43127')
+      .set('x-skill-manager-token', TEST_TOKEN)
+      .send({ confirm: false });
+    const deleted = await request(app)
+      .delete(`/api/categories/${category.id}`)
+      .set('Host', 'localhost:43127')
+      .set('x-skill-manager-token', TEST_TOKEN)
+      .send({ confirm: true });
+    const inventory = await request(app)
+      .get('/api/inventory')
+      .set('Host', 'localhost:43127');
+
+    expect(unconfirmed.status).toBe(400);
+    expect(unconfirmed.body.error.code).toBe('CONFIRMATION_REQUIRED');
+    expect(deleted.status).toBe(200);
+    expect(deleted.body).toEqual({
+      deletedCategoryId: category.id,
+      updatedSkillIds: ['skill-one'],
+    });
+    expect(inventory.body.skills[0].categoryId).toBeNull();
+  });
+
+  it.each([
+    ['PATCH', '/api/skills/skill-one', {}],
+    ['PATCH', '/api/skills/skill-one', { favorite: 'yes' }],
+    ['PATCH', '/api/skills/skill-one', { unexpected: true }],
+    ['POST', '/api/categories', { name: 42 }],
+    ['PATCH', '/api/categories/category-one', { name: '' }],
+    ['PUT', '/api/categories/order', { orderedCategoryIds: 'all' }],
+  ])('rejects an invalid body for %s %s', async (method, route, body) => {
+    const app = createApp({
+      token: TEST_TOKEN,
+      roots: [],
+      scan: async () => makeSnapshot(),
+      store: await createTestStore(),
+    });
+
+    const response = await request(app)
+      [method.toLowerCase() as 'post'](route)
+      .set('Host', '127.0.0.1:43127')
+      .set('x-skill-manager-token', TEST_TOKEN)
+      .send(body);
+
+    expect(response.status).toBe(400);
+    expect(response.body.error.code).toBe('INVALID_INPUT');
+  });
+
+  it('returns stable not-found errors for unknown skills and categories', async () => {
+    const app = createApp({
+      token: TEST_TOKEN,
+      roots: [],
+      scan: async () => makeSnapshot(),
+      store: await createTestStore(),
+    });
+
+    const skill = await request(app)
+      .patch('/api/skills/unknown')
+      .set('Host', 'localhost:43127')
+      .set('x-skill-manager-token', TEST_TOKEN)
+      .send({ favorite: true });
+    const category = await request(app)
+      .patch('/api/categories/unknown')
+      .set('Host', 'localhost:43127')
+      .set('x-skill-manager-token', TEST_TOKEN)
+      .send({ name: 'Other' });
+
+    expect(skill.status).toBe(404);
+    expect(skill.body.error.code).toBe('SKILL_NOT_FOUND');
+    expect(category.status).toBe(404);
+    expect(category.body.error.code).toBe('CATEGORY_NOT_FOUND');
+  });
+});
+
+describe('API input and failure mapping', () => {
+  it('rejects request-supplied scan roots', async () => {
+    const app = createApp({
+      token: TEST_TOKEN,
+      roots: [],
+      scan: async () => makeSnapshot(),
+      store: await createTestStore(),
+    });
+
+    const response = await request(app)
+      .post('/api/scan')
+      .set('Host', 'localhost:43127')
+      .set('x-skill-manager-token', TEST_TOKEN)
+      .send({ roots: ['/private'] });
+
+    expect(response.status).toBe(400);
+    expect(response.body.error.code).toBe('INVALID_INPUT');
+  });
+
+  it('maps malformed and oversized JSON without exposing parser details', async () => {
+    const app = createApp({
+      token: TEST_TOKEN,
+      roots: [],
+      scan: async () => makeSnapshot(),
+      store: await createTestStore(),
+    });
+
+    const malformed = await request(app)
+      .post('/api/categories')
+      .set('Host', 'localhost:43127')
+      .set('x-skill-manager-token', TEST_TOKEN)
+      .set('Content-Type', 'application/json')
+      .send('{"name":');
+    const oversized = await request(app)
+      .patch('/api/skills/skill-one')
+      .set('Host', 'localhost:43127')
+      .set('x-skill-manager-token', TEST_TOKEN)
+      .send({ note: 'x'.repeat(70_000) });
+
+    expect(malformed.status).toBe(400);
+    expect(malformed.body.error.code).toBe('INVALID_JSON');
+    expect(oversized.status).toBe(413);
+    expect(oversized.body.error.code).toBe('BODY_TOO_LARGE');
+  });
+
+  it('maps store failures without leaking stored data or stack details', async () => {
+    const { store, dataPath } = await createTestStoreHarness();
+    const app = createApp({
+      token: TEST_TOKEN,
+      roots: [],
+      scan: async () => makeSnapshot(),
+      store,
+    });
+    await request(app)
+      .get('/api/inventory')
+      .set('Host', 'localhost:43127');
+    await writeFile(dataPath, '{ private note /Users/example }');
+
+    const response = await request(app)
+      .patch('/api/skills/skill-one')
+      .set('Host', 'localhost:43127')
+      .set('x-skill-manager-token', TEST_TOKEN)
+      .send({ favorite: true });
+
+    expect(response.status).toBe(500);
+    expect(response.body.error).toEqual({
+      code: 'STORE_ERROR',
+      message: '用户数据暂时无法读取或保存。',
+    });
+    expect(JSON.stringify(response.body)).not.toContain('/Users/example');
+  });
+
+  it('does not mislabel a reconciliation store failure as a scan failure', async () => {
+    const { store, dataPath } = await createTestStoreHarness();
+    const app = createApp({
+      token: TEST_TOKEN,
+      roots: [],
+      scan: async () => makeSnapshot(),
+      store,
+    });
+    await request(app)
+      .get('/api/inventory')
+      .set('Host', 'localhost:43127');
+    await writeFile(dataPath, '{ broken user data }');
+
+    const response = await request(app)
+      .post('/api/scan')
+      .set('Host', 'localhost:43127')
+      .set('x-skill-manager-token', TEST_TOKEN)
+      .send({});
+
+    expect(response.status).toBe(500);
+    expect(response.body.error.code).toBe('STORE_ERROR');
+  });
+});
+
+describe('static client delivery', () => {
+  it('serves assets and injects a safely escaped bootstrap token into index HTML', async () => {
+    const directory = await mkdtemp(path.join(os.tmpdir(), 'skill-client-'));
+    const token = 'token</script>\u2028\u2029';
+    await writeFile(
+      path.join(directory, 'index.html'),
+      '<!doctype html><html><head></head><body>Client</body></html>',
+    );
+    await writeFile(path.join(directory, 'asset.js'), 'globalThis.loaded = true;');
+    const app = createApp({
+      token,
+      roots: [],
+      scan: async () => makeSnapshot(),
+      store: await createTestStore(),
+      staticClientPath: directory,
+    });
+
+    const index = await request(app)
+      .get('/')
+      .set('Host', 'localhost:43127');
+    const asset = await request(app)
+      .get('/asset.js')
+      .set('Host', 'localhost:43127');
+
+    expect(index.status).toBe(200);
+    expect(index.text).toContain('type="application/json"');
+    expect(index.text).toContain('token\\u003c/script>\\u2028\\u2029');
+    expect(index.text).not.toContain(token);
+    expect(asset.status).toBe(200);
+    expect(asset.text).toContain('globalThis.loaded = true');
+  });
+
+  it('does not serve files outside the configured static directory', async () => {
+    const parent = await mkdtemp(path.join(os.tmpdir(), 'skill-client-'));
+    const directory = path.join(parent, 'dist');
+    await mkdir(directory);
+    await writeFile(path.join(directory, 'index.html'), '<html>Client</html>');
+    await writeFile(path.join(parent, 'secret.txt'), 'must remain private');
+    const app = createApp({
+      token: TEST_TOKEN,
+      roots: [],
+      scan: async () => makeSnapshot(),
+      store: await createTestStore(),
+      staticClientPath: directory,
+    });
+
+    const response = await request(app)
+      .get('/%2e%2e/secret.txt')
+      .set('Host', 'localhost:43127');
+
+    expect(response.status).toBe(404);
+    expect(response.text).not.toContain('must remain private');
+  });
+});

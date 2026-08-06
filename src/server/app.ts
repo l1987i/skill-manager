@@ -1,0 +1,463 @@
+import { timingSafeEqual } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
+import path from 'node:path';
+
+import express, { type NextFunction, type Request, type Response } from 'express';
+
+import type {
+  InventoryResponse,
+  MutationErrorResponse,
+  ScanSnapshot,
+  SkillRecord,
+  UpdateSkillStateRequest,
+  UserData,
+} from '../shared/types.js';
+import { scanRoots, type ScanRootDescriptor } from './scanner.js';
+import { StoreError, UserStore } from './store.js';
+
+export interface AppDependencies {
+  token: string;
+  roots: ScanRootDescriptor[];
+  store: UserStore;
+  scan?: (roots: ScanRootDescriptor[]) => Promise<ScanSnapshot>;
+  staticClientPath?: string;
+  logger?: Pick<Console, 'info' | 'warn' | 'error'>;
+  clock?: () => Date;
+}
+
+const errorBody = (code: string, message: string): MutationErrorResponse => ({
+  error: { code, message },
+});
+
+const tokenMatches = (expected: string, supplied: string | undefined): boolean => {
+  if (supplied === undefined) return false;
+  const expectedBuffer = Buffer.from(expected);
+  const suppliedBuffer = Buffer.from(supplied);
+  return (
+    expectedBuffer.length === suppliedBuffer.length &&
+    timingSafeEqual(expectedBuffer, suppliedBuffer)
+  );
+};
+
+export const isLoopbackAddress = (address: string | undefined): boolean =>
+  address === '127.0.0.1' ||
+  address === '::1' ||
+  address === '::ffff:127.0.0.1';
+
+const localHostname = (hostname: string): boolean => {
+  const normalized = hostname.replace(/^\[|\]$/g, '').toLowerCase();
+  return normalized === 'localhost' || isLoopbackAddress(normalized);
+};
+
+const hasLocalHostHeader = (host: string | undefined): boolean => {
+  if (host === undefined) return false;
+  try {
+    return localHostname(new URL(`http://${host}`).hostname);
+  } catch {
+    return false;
+  }
+};
+
+const hasAllowedOrigin = (origin: string | undefined): boolean => {
+  if (origin === undefined) return true;
+  try {
+    const parsed = new URL(origin);
+    return (
+      parsed.protocol === 'http:' &&
+      parsed.port === '43127' &&
+      localHostname(parsed.hostname)
+    );
+  } catch {
+    return false;
+  }
+};
+
+class ScanFailure extends Error {
+  constructor() {
+    super('Scan failed');
+    this.name = 'ScanFailure';
+  }
+}
+
+const isObject = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value);
+
+const hasExactKeys = (
+  value: Record<string, unknown>,
+  allowed: readonly string[],
+  minimum = allowed.length,
+): boolean => {
+  const keys = Object.keys(value);
+  return (
+    keys.length >= minimum &&
+    keys.length <= allowed.length &&
+    keys.every((key) => allowed.includes(key))
+  );
+};
+
+const validSkillPatch = (
+  value: unknown,
+): value is UpdateSkillStateRequest => {
+  if (
+    !isObject(value) ||
+    !hasExactKeys(value, ['favorite', 'categoryId', 'note'], 1)
+  ) {
+    return false;
+  }
+  return (
+    (value.favorite === undefined || typeof value.favorite === 'boolean') &&
+    (value.categoryId === undefined ||
+      value.categoryId === null ||
+      (typeof value.categoryId === 'string' &&
+        value.categoryId.trim().length > 0)) &&
+    (value.note === undefined || typeof value.note === 'string')
+  );
+};
+
+const validCategoryNameBody = (
+  value: unknown,
+): value is { name: string } =>
+  isObject(value) &&
+  hasExactKeys(value, ['name']) &&
+  typeof value.name === 'string' &&
+  value.name.trim().length > 0;
+
+const validCategoryOrderBody = (
+  value: unknown,
+): value is { orderedCategoryIds: string[] } =>
+  isObject(value) &&
+  hasExactKeys(value, ['orderedCategoryIds']) &&
+  Array.isArray(value.orderedCategoryIds) &&
+  value.orderedCategoryIds.every(
+    (id) => typeof id === 'string' && id.trim().length > 0,
+  );
+
+const sendInvalidInput = (response: Response): void => {
+  response.status(400).json(errorBody('INVALID_INPUT', '请求内容无效。'));
+};
+
+const bootstrapJson = (token: string): string =>
+  JSON.stringify({ token })
+    .replace(/</g, '\\u003c')
+    .replace(/\u2028/g, '\\u2028')
+    .replace(/\u2029/g, '\\u2029');
+
+const injectBootstrap = (html: string, token: string): string => {
+  const data = `<script type="application/json" id="skill-manager-bootstrap">${bootstrapJson(token)}</script>`;
+  return html.includes('</head>')
+    ? html.replace('</head>', `${data}</head>`)
+    : `${data}${html}`;
+};
+
+const mergeInventory = (
+  snapshot: ScanSnapshot,
+  userData: UserData,
+): InventoryResponse => {
+  const skills = snapshot.skills.map((skill) => {
+    const state = userData.skills[skill.id];
+    return state === undefined
+      ? structuredClone(skill)
+      : {
+          ...structuredClone(skill),
+          favorite: state.favorite,
+          categoryId: state.categoryId,
+          note: state.note,
+        };
+  });
+  return {
+    skills,
+    categories: structuredClone(userData.categories),
+    scan: { ...structuredClone(snapshot), skills: structuredClone(skills) },
+    updatedAt: userData.updatedAt,
+  };
+};
+
+export const createApp = (deps: AppDependencies): express.Express => {
+  const app = express();
+  const runScanner = deps.scan ?? scanRoots;
+  let snapshot: ScanSnapshot | undefined;
+  let scanInFlight: Promise<InventoryResponse> | undefined;
+
+  app.use((request, response, next) => {
+    if (!isLoopbackAddress(request.socket.remoteAddress)) {
+      response
+        .status(403)
+        .json(errorBody('LOCAL_ONLY', '仅允许本机访问。'));
+      return;
+    }
+    if (!hasLocalHostHeader(request.header('host'))) {
+      response
+        .status(403)
+        .json(errorBody('INVALID_HOST', '仅允许通过本机地址访问。'));
+      return;
+    }
+    if (!hasAllowedOrigin(request.header('origin'))) {
+      response
+        .status(403)
+        .json(errorBody('INVALID_ORIGIN', '请求来源不受支持。'));
+      return;
+    }
+    next();
+  });
+
+  app.use('/api', (request, response, next) => {
+    if (
+      request.method !== 'GET' &&
+      !tokenMatches(deps.token, request.header('x-skill-manager-token'))
+    ) {
+      response
+        .status(403)
+        .json(errorBody('FORBIDDEN', '缺少或无效的访问凭证。'));
+      return;
+    }
+    next();
+  });
+
+  app.use(express.json({ limit: '64kb' }));
+
+  const currentInventory = async (): Promise<InventoryResponse> => {
+    if (snapshot === undefined) throw new ScanFailure();
+    return mergeInventory(snapshot, await deps.store.load());
+  };
+
+  const inventory = async (forceScan = false): Promise<InventoryResponse> => {
+    if (!forceScan && snapshot !== undefined) {
+      return mergeInventory(snapshot, await deps.store.load());
+    }
+    if (scanInFlight !== undefined) return scanInFlight;
+    scanInFlight = (async () => {
+      let scanned: ScanSnapshot;
+      try {
+        scanned = await runScanner(deps.roots);
+      } catch {
+        throw new ScanFailure();
+      }
+      if (
+        scanned.skills.length === 0 &&
+        scanned.roots.length > 0 &&
+        scanned.roots.every(({ healthy }) => !healthy)
+      ) {
+        throw new ScanFailure();
+      }
+      const userData = await deps.store.reconcileSeenSkills(
+        scanned.skills.map(({ id }) => id),
+      );
+      snapshot = scanned;
+      return mergeInventory(scanned, userData);
+    })();
+    try {
+      return await scanInFlight;
+    } finally {
+      scanInFlight = undefined;
+    }
+  };
+
+  app.get('/api/health', (_request, response) => {
+    response.json({ status: 'ok' });
+  });
+
+  app.get('/api/inventory', async (_request, response, next) => {
+    try {
+      response.json(await inventory());
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  app.post('/api/scan', async (request, response, next) => {
+    if (!isObject(request.body) || Object.keys(request.body).length !== 0) {
+      sendInvalidInput(response);
+      return;
+    }
+    try {
+      response.json({ inventory: await inventory(true) });
+    } catch (error) {
+      if (!(error instanceof ScanFailure)) {
+        next(error);
+        return;
+      }
+      try {
+        response.status(503).json({
+          ...errorBody(
+            'SCAN_FAILED',
+            snapshot === undefined
+              ? '扫描失败，请检查技能目录配置。'
+              : '扫描失败，已保留上一次成功结果。',
+          ),
+          ...(snapshot === undefined
+            ? {}
+            : { inventory: await currentInventory() }),
+        });
+      } catch (inventoryError) {
+        next(inventoryError);
+      }
+    }
+  });
+
+  app.patch(
+    '/api/skills/:id',
+    async (request: Request<{ id: string }>, response) => {
+      if (!validSkillPatch(request.body)) {
+        sendInvalidInput(response);
+        return;
+      }
+      const currentInventory = await inventory();
+      const discovered = currentInventory.skills.find(
+        ({ id }) => id === request.params.id,
+      );
+      if (discovered === undefined) {
+        response
+          .status(404)
+          .json(errorBody('SKILL_NOT_FOUND', '未找到指定的技能。'));
+        return;
+      }
+      const userState = await deps.store.updateSkill(
+        discovered.id,
+        request.body,
+      );
+      const skill: SkillRecord = {
+        ...discovered,
+        favorite: userState.favorite,
+        categoryId: userState.categoryId,
+        note: userState.note,
+      };
+      response.json({ skill, userState });
+    },
+  );
+
+  app.post('/api/categories', async (request, response) => {
+    if (!validCategoryNameBody(request.body)) {
+      sendInvalidInput(response);
+      return;
+    }
+    const category = await deps.store.createCategory(request.body.name);
+    response.status(201).json({ category });
+  });
+
+  app.patch(
+    '/api/categories/:id',
+    async (request: Request<{ id: string }>, response) => {
+      if (!validCategoryNameBody(request.body)) {
+        sendInvalidInput(response);
+        return;
+      }
+      const category = await deps.store.renameCategory(
+        request.params.id,
+        request.body.name,
+      );
+      response.json({ category });
+    },
+  );
+
+  app.put('/api/categories/order', async (request, response) => {
+    if (!validCategoryOrderBody(request.body)) {
+      sendInvalidInput(response);
+      return;
+    }
+    const categories = await deps.store.reorderCategories(
+      request.body.orderedCategoryIds,
+    );
+    response.json({ categories });
+  });
+
+  app.delete(
+    '/api/categories/:id',
+    async (request: Request<{ id: string }>, response) => {
+      if (
+        !isObject(request.body) ||
+        !hasExactKeys(request.body, ['confirm']) ||
+        request.body.confirm !== true
+      ) {
+        response
+          .status(400)
+          .json(
+            errorBody(
+              'CONFIRMATION_REQUIRED',
+              '删除分类前需要明确确认。',
+            ),
+          );
+        return;
+      }
+      const updatedSkillIds = await deps.store.deleteCategory(
+        request.params.id,
+      );
+      response.json({
+        deletedCategoryId: request.params.id,
+        updatedSkillIds,
+      });
+    },
+  );
+
+  if (deps.staticClientPath !== undefined) {
+    const staticRoot = path.resolve(deps.staticClientPath);
+    app.get('/', async (_request, response, next) => {
+      try {
+        const html = await readFile(path.join(staticRoot, 'index.html'), 'utf8');
+        response.type('html').send(injectBootstrap(html, deps.token));
+      } catch (error) {
+        next(error);
+      }
+    });
+    app.use(
+      express.static(staticRoot, {
+        dotfiles: 'deny',
+        fallthrough: true,
+        index: false,
+      }),
+    );
+  }
+
+  app.use((error: unknown, _request: Request, response: Response, _next: NextFunction) => {
+    const errorType =
+      typeof error === 'object' && error !== null && 'type' in error
+        ? error.type
+        : undefined;
+    if (errorType === 'entity.parse.failed') {
+      response
+        .status(400)
+        .json(errorBody('INVALID_JSON', 'JSON 请求内容格式错误。'));
+      return;
+    }
+    if (errorType === 'entity.too.large') {
+      response
+        .status(413)
+        .json(errorBody('BODY_TOO_LARGE', '请求内容过大。'));
+      return;
+    }
+    if (error instanceof ScanFailure) {
+      response
+        .status(503)
+        .json(errorBody('SCAN_FAILED', '扫描失败，请检查技能目录配置。'));
+      return;
+    }
+    if (error instanceof StoreError) {
+      if (error.code === 'NOT_FOUND') {
+        response
+          .status(404)
+          .json(errorBody('CATEGORY_NOT_FOUND', '未找到指定的分类。'));
+        return;
+      }
+      if (error.code === 'VALIDATION_ERROR') {
+        sendInvalidInput(response);
+        return;
+      }
+      response
+        .status(500)
+        .json(
+          errorBody('STORE_ERROR', '用户数据暂时无法读取或保存。'),
+        );
+      return;
+    }
+    const errorCode =
+      typeof error === 'object' && error !== null && 'code' in error
+        ? error.code
+        : undefined;
+    if (errorCode === 'ENOENT') {
+      response.status(404).json(errorBody('NOT_FOUND', '未找到请求的资源。'));
+      return;
+    }
+    response.status(500).json(errorBody('INTERNAL_ERROR', '服务暂时不可用。'));
+  });
+
+  return app;
+};
