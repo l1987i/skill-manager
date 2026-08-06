@@ -1,7 +1,15 @@
 import { readFileSync } from 'node:fs';
+import { mkdtemp, writeFile } from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
 
 import { describe, expect, it } from 'vitest';
+
+import {
+  ConfigurationError,
+  loadConfig,
+  PRODUCTION_PORT,
+} from '../../src/server/config.js';
 
 interface PackageManifest {
   devDependencies: Record<string, string>;
@@ -95,5 +103,172 @@ describe('project toolchain configuration', () => {
     expect(
       packageLock.packages[`node_modules/${nativePackage}`]?.optional,
     ).toBe(true);
+  });
+});
+
+describe('loadConfig', () => {
+  it('uses home-relative default roots when config.json is missing', async () => {
+    const applicationSupportDirectory = await mkdtemp(
+      path.join(os.tmpdir(), 'skill-manager-config-'),
+    );
+    const homeDirectory = path.join(
+      path.parse(applicationSupportDirectory).root,
+      'Users',
+      'example',
+    );
+
+    const config = await loadConfig({
+      homeDirectory,
+      applicationSupportDirectory,
+    });
+
+    expect(PRODUCTION_PORT).toBe(43127);
+    expect(config.port).toBe(43127);
+    expect(config.configPath).toBe(
+      path.join(applicationSupportDirectory, 'config.json'),
+    );
+    expect(config.roots).toEqual([
+      { kind: 'codex', path: path.join(homeDirectory, '.codex/skills') },
+      { kind: 'agents', path: path.join(homeDirectory, '.agents/skills') },
+      {
+        kind: 'cc-switch',
+        path: path.join(homeDirectory, '.cc-switch/skills'),
+      },
+      {
+        kind: 'plugin',
+        path: path.join(homeDirectory, '.codex/plugins/cache'),
+      },
+    ]);
+    expect(config.warnings).toEqual([]);
+  });
+
+  it('disables default roots and appends absolute custom roots', async () => {
+    const applicationSupportDirectory = await mkdtemp(
+      path.join(os.tmpdir(), 'skill-manager-config-'),
+    );
+    const customRoot = path.join(applicationSupportDirectory, 'custom-skills');
+    await writeFile(
+      path.join(applicationSupportDirectory, 'config.json'),
+      JSON.stringify({
+        version: 1,
+        defaultRoots: { agents: false },
+        roots: [{ kind: 'custom', path: customRoot }],
+      }),
+    );
+
+    const config = await loadConfig({ applicationSupportDirectory });
+
+    expect(config.roots.map((root) => root.kind)).toEqual([
+      'codex',
+      'cc-switch',
+      'plugin',
+      'custom',
+    ]);
+    expect(config.roots.at(-1)).toEqual({
+      kind: 'custom',
+      path: customRoot,
+    });
+    expect(config.warnings).toEqual([]);
+  });
+
+  it('rejects invalid JSON with a typed configuration error', async () => {
+    const applicationSupportDirectory = await mkdtemp(
+      path.join(os.tmpdir(), 'skill-manager-config-'),
+    );
+    const configPath = path.join(applicationSupportDirectory, 'config.json');
+    await writeFile(configPath, '{not json');
+
+    await expect(
+      loadConfig({ applicationSupportDirectory }),
+    ).rejects.toMatchObject({
+      name: 'ConfigurationError',
+      code: 'invalid-json',
+      configPath,
+    } satisfies Partial<ConfigurationError>);
+  });
+
+  it('rejects unsupported configuration versions', async () => {
+    const applicationSupportDirectory = await mkdtemp(
+      path.join(os.tmpdir(), 'skill-manager-config-'),
+    );
+    const configPath = path.join(applicationSupportDirectory, 'config.json');
+    await writeFile(configPath, JSON.stringify({ version: 2 }));
+
+    await expect(
+      loadConfig({ applicationSupportDirectory }),
+    ).rejects.toMatchObject({
+      name: 'ConfigurationError',
+      code: 'unsupported-version',
+      configPath,
+    } satisfies Partial<ConfigurationError>);
+  });
+
+  it('skips malformed, relative, invalid-kind, and duplicate custom roots with warnings', async () => {
+    const applicationSupportDirectory = await mkdtemp(
+      path.join(os.tmpdir(), 'skill-manager-config-'),
+    );
+    const homeDirectory = path.join(applicationSupportDirectory, 'home');
+    const customRoot = path.join(applicationSupportDirectory, 'custom');
+    await writeFile(
+      path.join(applicationSupportDirectory, 'config.json'),
+      JSON.stringify({
+        version: 1,
+        roots: [
+          null,
+          { kind: 'codex', path: path.join(applicationSupportDirectory, 'x') },
+          { kind: 'custom', path: 'relative/skills' },
+          { kind: 'custom', path: 42 },
+          { kind: 'custom', path: customRoot },
+          { kind: 'custom', path: path.join(customRoot, '..', 'custom') },
+          { kind: 'custom', path: path.join(homeDirectory, '.codex/skills') },
+        ],
+      }),
+    );
+
+    const config = await loadConfig({
+      homeDirectory,
+      applicationSupportDirectory,
+    });
+
+    expect(config.roots.filter((root) => root.kind === 'custom')).toEqual([
+      { kind: 'custom', path: customRoot },
+    ]);
+    expect(config.warnings.map((warning) => warning.code)).toEqual([
+      'invalid-root-entry',
+      'invalid-root-kind',
+      'relative-root',
+      'invalid-root-path',
+      'duplicate-root',
+      'duplicate-root',
+    ]);
+  });
+
+  it('warns for unknown or non-boolean default root controls', async () => {
+    const applicationSupportDirectory = await mkdtemp(
+      path.join(os.tmpdir(), 'skill-manager-config-'),
+    );
+    await writeFile(
+      path.join(applicationSupportDirectory, 'config.json'),
+      JSON.stringify({
+        version: 1,
+        defaultRoots: {
+          agents: false,
+          plugin: 'off',
+          custom: false,
+        },
+      }),
+    );
+
+    const config = await loadConfig({ applicationSupportDirectory });
+
+    expect(config.roots.map((root) => root.kind)).toEqual([
+      'codex',
+      'cc-switch',
+      'plugin',
+    ]);
+    expect(config.warnings.map((warning) => warning.code)).toEqual([
+      'invalid-default-root',
+      'invalid-default-root',
+    ]);
   });
 });

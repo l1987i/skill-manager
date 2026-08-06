@@ -1,0 +1,4 @@
+interface:
+  display_name: Quality UI
+  short_description: Authored high quality description.
+  default_prompt: Use the authored quality prompt.
