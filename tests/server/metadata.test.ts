@@ -2,8 +2,9 @@ import { mkdtemp, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 
-import { describe, expect, it } from 'vitest';
+import { describe, expect, expectTypeOf, it } from 'vitest';
 
+import type { SkillPrompt } from '../../src/shared/types.js';
 import {
   parseSkillDirectory,
   SkillMetadataError,
@@ -53,6 +54,15 @@ describe('parseSkillDirectory', () => {
     });
   });
 
+  it('trims authored block prompts without collapsing Markdown or newlines', async () => {
+    const parsed = await parseSkillDirectory(fixture('block-prompt'));
+
+    expect(parsed.prompt).toEqual({
+      text: 'Start here:\n\n- **First item**\n- `second item`',
+      generated: false,
+    });
+  });
+
   it('normalizes multiline descriptions to one trimmed line', async () => {
     const parsed = await parseSkillDirectory(fixture('multiline'));
 
@@ -84,6 +94,52 @@ describe('parseSkillDirectory', () => {
     expect(parsed.warnings.join(' ')).toMatch(/could not be parsed/i);
   });
 
+  it.each(['scalar-openai', 'list-openai'])(
+    'warns and falls back for a non-mapping openai.yaml root: %s',
+    async (fixtureName) => {
+      const parsed = await parseSkillDirectory(fixture(fixtureName));
+
+      expect(parsed.title).toBe(fixtureName);
+      expect(parsed.prompt.generated).toBe(true);
+      expect(parsed.warnings.join(' ')).toMatch(/root.*mapping/i);
+    },
+  );
+
+  it('warns and falls back for a non-mapping interface', async () => {
+    const parsed = await parseSkillDirectory(fixture('nonmapping-interface'));
+
+    expect(parsed.title).toBe('nonmapping-interface');
+    expect(parsed.description).toBe(
+      'Falls back from an invalid interface value.',
+    );
+    expect(parsed.prompt.generated).toBe(true);
+    expect(parsed.warnings.join(' ')).toMatch(/interface.*mapping/i);
+  });
+
+  it('warns for invalid present interface field types', async () => {
+    const parsed = await parseSkillDirectory(fixture('invalid-fields'));
+    const warnings = parsed.warnings.join(' ');
+
+    expect(parsed.title).toBe('invalid-fields');
+    expect(parsed.description).toBe(
+      'Falls back from invalid interface field types.',
+    );
+    expect(parsed.prompt.generated).toBe(true);
+    expect(warnings).toMatch(/display_name.*string/i);
+    expect(warnings).toMatch(/short_description.*string/i);
+    expect(warnings).toMatch(/default_prompt.*string.*list/i);
+  });
+
+  it('distinguishes optional metadata read errors from YAML parse errors', async () => {
+    const parsed = await parseSkillDirectory(fixture('unreadable-openai'));
+    const warnings = parsed.warnings.join(' ');
+
+    expect(parsed.title).toBe('unreadable-openai');
+    expect(parsed.prompt.generated).toBe(true);
+    expect(warnings).toMatch(/could not be read/i);
+    expect(warnings).not.toMatch(/could not be parsed/i);
+  });
+
   it('rejects invalid required frontmatter with a typed error', async () => {
     await expect(
       parseSkillDirectory(fixture('invalid-skill')),
@@ -100,6 +156,26 @@ describe('parseSkillDirectory', () => {
     expect(parsed.title).toBe('missing-name');
     expect(parsed.provenance.title).toBe('directory');
     expect(parsed.warnings.join(' ')).toMatch(/name/i);
+  });
+
+  it('rejects a missing SKILL.md with its typed source error and path', async () => {
+    const directory = await mkdtemp(path.join(os.tmpdir(), 'metadata-missing-'));
+    const expectedPath = path.join(directory, 'SKILL.md');
+
+    await expect(parseSkillDirectory(directory)).rejects.toMatchObject({
+      name: 'SkillMetadataError',
+      code: 'skill-file-unreadable',
+      filePath: expectedPath,
+    } satisfies Partial<SkillMetadataError>);
+  });
+
+  it('uses shared prompt and bounded completeness contracts', async () => {
+    const parsed = await parseSkillDirectory(fixture('healthy'));
+
+    expectTypeOf(parsed.prompt).toEqualTypeOf<SkillPrompt>();
+    expectTypeOf(
+      parsed.provenance.openAiUiCompleteness,
+    ).toEqualTypeOf<0 | 1 | 2 | 3>();
   });
 });
 

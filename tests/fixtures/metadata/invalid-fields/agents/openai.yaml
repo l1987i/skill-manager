@@ -1,0 +1,6 @@
+interface:
+  display_name:
+    - invalid
+  short_description: 42
+  default_prompt:
+    invalid: mapping

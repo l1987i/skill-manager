@@ -3,20 +3,19 @@ import path from 'node:path';
 
 import { parse } from 'yaml';
 
+import type { SkillPrompt } from '../shared/types.js';
+
 export interface ParsedSkill {
   canonicalName: string;
   title: string;
   description: string;
-  prompt: {
-    text: string;
-    generated: boolean;
-  };
+  prompt: SkillPrompt;
   warnings: string[];
   provenance: {
     title: 'openai' | 'skill' | 'directory';
     description: 'openai' | 'skill';
     prompt: 'openai' | 'generated';
-    openAiUiCompleteness: number;
+    openAiUiCompleteness: 0 | 1 | 2 | 3;
   };
 }
 
@@ -26,11 +25,9 @@ interface SkillFrontmatter {
 }
 
 interface OpenAiMetadata {
-  interface?: {
-    display_name?: unknown;
-    short_description?: unknown;
-    default_prompt?: unknown;
-  };
+  displayName?: string;
+  shortDescription?: string;
+  defaultPrompt?: string;
 }
 
 export type SkillMetadataErrorCode =
@@ -60,6 +57,12 @@ const nonEmptyString = (value: unknown): string | undefined => {
   if (typeof value !== 'string') return undefined;
   const normalized = oneLine(value);
   return normalized.length > 0 ? normalized : undefined;
+};
+
+const nonEmptyPromptString = (value: unknown): string | undefined => {
+  if (typeof value !== 'string') return undefined;
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : undefined;
 };
 
 const parseFrontmatter = (source: string, filePath: string): SkillFrontmatter => {
@@ -119,12 +122,93 @@ const readSkillFrontmatter = async (
 const authoredPrompt = (value: unknown): string | undefined => {
   if (Array.isArray(value)) {
     for (const entry of value) {
-      const prompt = nonEmptyString(entry);
+      const prompt = nonEmptyPromptString(entry);
       if (prompt) return prompt;
     }
     return undefined;
   }
-  return nonEmptyString(value);
+  return nonEmptyPromptString(value);
+};
+
+const isMapping = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value);
+
+const errorCode = (error: unknown): unknown =>
+  isMapping(error) ? error.code : undefined;
+
+const validateOpenAiMetadata = (
+  value: unknown,
+  warnings: string[],
+): OpenAiMetadata => {
+  if (!isMapping(value)) {
+    warnings.push(
+      'Optional agents/openai.yaml root must be a YAML mapping; ignoring its UI metadata.',
+    );
+    return {};
+  }
+
+  const interfaceValue = value.interface;
+  if (!isMapping(interfaceValue)) {
+    warnings.push(
+      'Optional agents/openai.yaml interface must be a YAML mapping; ignoring its UI metadata.',
+    );
+    return {};
+  }
+
+  const metadata: OpenAiMetadata = {};
+  if ('display_name' in interfaceValue) {
+    if (typeof interfaceValue.display_name === 'string') {
+      const displayName = nonEmptyString(interfaceValue.display_name);
+      if (displayName) metadata.displayName = displayName;
+    } else {
+      warnings.push(
+        'Optional agents/openai.yaml interface.display_name must be a string; ignoring this field.',
+      );
+    }
+  }
+
+  if ('short_description' in interfaceValue) {
+    if (typeof interfaceValue.short_description === 'string') {
+      const shortDescription = nonEmptyString(
+        interfaceValue.short_description,
+      );
+      if (shortDescription) metadata.shortDescription = shortDescription;
+    } else {
+      warnings.push(
+        'Optional agents/openai.yaml interface.short_description must be a string; ignoring this field.',
+      );
+    }
+  }
+
+  if ('default_prompt' in interfaceValue) {
+    const promptValue = interfaceValue.default_prompt;
+    if (typeof promptValue === 'string' || Array.isArray(promptValue)) {
+      const defaultPrompt = authoredPrompt(promptValue);
+      if (defaultPrompt) metadata.defaultPrompt = defaultPrompt;
+    } else {
+      warnings.push(
+        'Optional agents/openai.yaml interface.default_prompt must be a string or list of strings; ignoring this field.',
+      );
+    }
+  }
+
+  return metadata;
+};
+
+const metadataCompleteness = (
+  displayName: string | undefined,
+  shortDescription: string | undefined,
+  defaultPrompt: string | undefined,
+): 0 | 1 | 2 | 3 => {
+  if (displayName && shortDescription && defaultPrompt) return 3;
+  if (
+    (displayName && shortDescription) ||
+    (displayName && defaultPrompt) ||
+    (shortDescription && defaultPrompt)
+  ) {
+    return 2;
+  }
+  return displayName || shortDescription || defaultPrompt ? 1 : 0;
 };
 
 export const suggestedPrompt = (title: string, description: string): string => {
@@ -160,25 +244,30 @@ export const parseSkillDirectory = async (
 
   let openAi: OpenAiMetadata | undefined;
   const openAiPath = path.join(directory, 'agents', 'openai.yaml');
+  let openAiSource: string | undefined;
   try {
-    openAi = parse(await readFile(openAiPath, 'utf8')) as OpenAiMetadata;
+    openAiSource = await readFile(openAiPath, 'utf8');
   } catch (error) {
-    const code =
-      typeof error === 'object' && error !== null && 'code' in error
-        ? error.code
-        : undefined;
+    const code = errorCode(error);
     warnings.push(
       code === 'ENOENT'
         ? 'Optional agents/openai.yaml was not found.'
-        : 'Optional agents/openai.yaml could not be parsed.',
+        : `Optional agents/openai.yaml could not be read${typeof code === 'string' ? ` (${code})` : ''}.`,
     );
   }
 
-  const displayName = nonEmptyString(openAi?.interface?.display_name);
-  const shortDescription = nonEmptyString(
-    openAi?.interface?.short_description,
-  );
-  const defaultPrompt = authoredPrompt(openAi?.interface?.default_prompt);
+  if (openAiSource !== undefined) {
+    try {
+      const parsed: unknown = parse(openAiSource);
+      openAi = validateOpenAiMetadata(parsed, warnings);
+    } catch {
+      warnings.push('Optional agents/openai.yaml could not be parsed.');
+    }
+  }
+
+  const displayName = openAi?.displayName;
+  const shortDescription = openAi?.shortDescription;
+  const defaultPrompt = openAi?.defaultPrompt;
   const title = displayName ?? skillName ?? folderName;
   const description = shortDescription ?? skillDescription;
   if (!defaultPrompt) {
@@ -200,9 +289,11 @@ export const parseSkillDirectory = async (
       title: displayName ? 'openai' : skillName ? 'skill' : 'directory',
       description: shortDescription ? 'openai' : 'skill',
       prompt: defaultPrompt ? 'openai' : 'generated',
-      openAiUiCompleteness: [displayName, shortDescription, defaultPrompt].filter(
-        Boolean,
-      ).length,
+      openAiUiCompleteness: metadataCompleteness(
+        displayName,
+        shortDescription,
+        defaultPrompt,
+      ),
     },
   };
 };

@@ -1,0 +1,8 @@
+interface:
+  display_name: Block Prompt
+  short_description: Preserves authored prompt formatting.
+  default_prompt: |
+    Start here:
+
+    - **First item**
+    - `second item`
