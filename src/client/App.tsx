@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { FolderCog } from 'lucide-react';
+import { ChevronDown, FolderCog, Info } from 'lucide-react';
 
 import type {
   InventoryResponse,
+  ScanSnapshot,
   UpdateSkillStateRequest,
 } from '../shared/types.js';
 import { ApiError, createBrowserApi, type SkillManagerApi } from './api.js';
@@ -31,6 +32,40 @@ const initialPreferences = (): InventoryPreferences => {
 };
 
 const NARROW_DETAIL_QUERY = '(max-width: 949px)';
+const ESCAPED_LINK_WARNING =
+  /: symlink resolves outside the configured root; skipped escaped link\.$/;
+
+interface ScanNoticeSummary {
+  escapedLinkCount: number;
+  messages: string[];
+  total: number;
+}
+
+const summarizeScanNotices = (scan: ScanSnapshot): ScanNoticeSummary => {
+  const rootWarnings = scan.roots.flatMap((root) =>
+    root.warnings.map((warning) => ({ root, warning })),
+  );
+  const mirroredWarnings = new Set(
+    rootWarnings.map(
+      ({ root, warning }) =>
+        `${root.kind} root ${root.root}: ${warning}`,
+    ),
+  );
+  const uniqueWarnings = [
+    ...scan.warnings.filter((warning) => !mirroredWarnings.has(warning)),
+    ...rootWarnings.map(({ warning }) => warning),
+  ].filter((warning, index, all) => all.indexOf(warning) === index);
+  const escapedLinkCount = uniqueWarnings.filter((warning) =>
+    ESCAPED_LINK_WARNING.test(warning),
+  ).length;
+  return {
+    escapedLinkCount,
+    messages: uniqueWarnings.filter(
+      (warning) => !ESCAPED_LINK_WARNING.test(warning),
+    ),
+    total: uniqueWarnings.length,
+  };
+};
 
 const useNarrowDetail = (): boolean => {
   const [narrow, setNarrow] = useState(
@@ -73,6 +108,7 @@ export const App = ({ api }: AppProps) => {
   const [categoryDialogOpen, setCategoryDialogOpen] = useState(false);
   const [categoryBusy, setCategoryBusy] = useState(false);
   const [categoryError, setCategoryError] = useState('');
+  const [scanNoticesOpen, setScanNoticesOpen] = useState(false);
   const apiGeneration = useRef(0);
   const activeScan = useRef<number | null>(null);
   const nextScanId = useRef(0);
@@ -127,6 +163,7 @@ export const App = ({ api }: AppProps) => {
     setCategoryDialogOpen(false);
     setCategoryBusy(false);
     setCategoryError('');
+    setScanNoticesOpen(false);
     setLoadState('loading');
     void managerApi.getInventory().then(
       (next) => {
@@ -614,16 +651,7 @@ export const App = ({ api }: AppProps) => {
         (categorySkillCounts[skill.categoryId] ?? 0) + 1;
     }
   }
-  const warningEntryCount =
-    inventory.scan.warnings.length +
-    inventory.scan.roots.reduce(
-      (total, root) => total + root.warnings.length,
-      0,
-    );
-  const visibleWarnings = [
-    ...inventory.scan.warnings,
-    ...inventory.scan.roots.flatMap((root) => root.warnings),
-  ].filter((warning, index, all) => all.indexOf(warning) === index);
+  const scanNotices = summarizeScanNotices(inventory.scan);
 
   return (
     <main className="manager-shell">
@@ -643,7 +671,7 @@ export const App = ({ api }: AppProps) => {
         </div>
         <p className="scan-summary">
           {inventory.scan.roots.length} 个来源 · {inventory.skills.length} 个技能 ·{' '}
-          {warningEntryCount} 个警告
+          {scanNotices.total} 个扫描提示
         </p>
       </header>
       <div className={`app-shell${selectedSkill === null ? '' : ' has-detail'}`}>
@@ -679,12 +707,41 @@ export const App = ({ api }: AppProps) => {
             rescanBlockedReason={rescanBlockedReason}
             onRescan={() => void rescan()}
           />
-          {visibleWarnings.length > 0 && (
-            <div className="root-warnings">
-              {visibleWarnings.map((warning) => (
-                <p key={warning}>{warning}</p>
-              ))}
-            </div>
+          {scanNotices.total > 0 && (
+            <section className="scan-notices" aria-label="扫描提示">
+              <button
+                className="scan-notice-toggle"
+                type="button"
+                aria-controls="scan-notice-details"
+                aria-expanded={scanNoticesOpen}
+                aria-label={`扫描提示，${scanNotices.total} 项`}
+                onClick={() => setScanNoticesOpen((open) => !open)}
+              >
+                <Info aria-hidden="true" size={15} />
+                <span>扫描提示</span>
+                <span className="scan-notice-count" aria-hidden="true">
+                  {scanNotices.total}
+                </span>
+                <ChevronDown
+                  aria-hidden="true"
+                  className={scanNoticesOpen ? 'is-open' : undefined}
+                  size={15}
+                />
+              </button>
+              {scanNoticesOpen && (
+                <div className="scan-notice-details" id="scan-notice-details">
+                  {scanNotices.escapedLinkCount > 0 && (
+                    <p>
+                      已安全跳过 {scanNotices.escapedLinkCount}{' '}
+                      个指向其他目录的快捷链接，对应 Skill 会从实际安装位置读取。
+                    </p>
+                  )}
+                  {scanNotices.messages.map((warning) => (
+                    <p key={warning}>{warning}</p>
+                  ))}
+                </div>
+              )}
+            </section>
           )}
           {scanError.length > 0 && <p role="alert">{scanError}</p>}
           {scanMessage.length > 0 && <p aria-live="polite">{scanMessage}</p>}

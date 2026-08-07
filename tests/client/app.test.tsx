@@ -112,7 +112,7 @@ describe('App inventory', () => {
     const inventory = makeClientInventory({
       scan: {
         ...makeClientInventory().scan,
-        warnings: ['agents 根目录不可用'],
+        warnings: ['agents root /safe/agents: 根目录不可用'],
         roots: [
           makeClientInventory().scan.roots[0]!,
           {
@@ -131,8 +131,43 @@ describe('App inventory', () => {
     expect(within(results).getByText('Agents')).toBeInTheDocument();
     expect(screen.getByLabelText('PM Make 已收藏')).toBeInTheDocument();
     expect(screen.getByLabelText('Skill Review 有警告')).toBeInTheDocument();
-    expect(screen.getByText('2 个来源 · 2 个技能 · 2 个警告')).toBeInTheDocument();
-    expect(screen.getByText('agents 根目录不可用')).toBeInTheDocument();
+    expect(screen.getByText('2 个来源 · 2 个技能 · 1 个扫描提示')).toBeInTheDocument();
+    expect(screen.queryByText('根目录不可用')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '扫描提示，1 项' }));
+    expect(screen.getByText('根目录不可用')).toBeInTheDocument();
+  });
+
+  it('groups escaped symlink diagnostics without showing raw scanner text', async () => {
+    const escapedLink =
+      'PM-Make: symlink resolves outside the configured root; skipped escaped link.';
+    const base = makeClientInventory();
+    const inventory = makeClientInventory({
+      scan: {
+        ...base.scan,
+        warnings: [`codex root /safe/codex: ${escapedLink}`],
+        roots: [
+          {
+            ...base.scan.roots[0]!,
+            healthy: false,
+            warnings: [escapedLink],
+          },
+          base.scan.roots[1]!,
+        ],
+      },
+    });
+    render(<App api={createFakeApi(inventory)} />);
+
+    await screen.findByText('PM Make');
+    expect(screen.getByText('2 个来源 · 2 个技能 · 1 个扫描提示')).toBeInTheDocument();
+    expect(screen.queryByText(escapedLink)).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: '扫描提示，1 项' }));
+    expect(
+      screen.getByText(
+        '已安全跳过 1 个指向其他目录的快捷链接，对应 Skill 会从实际安装位置读取。',
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(escapedLink)).not.toBeInTheDocument();
   });
 
   it.each([
@@ -172,8 +207,13 @@ describe('App inventory', () => {
 
     await screen.findByText('PM Make');
     expect(
-      screen.getByText(`2 个来源 · 2 个技能 · ${expectedCount} 个警告`),
+      screen.getByText(
+        `2 个来源 · 2 个技能 · ${expectedCount} 个扫描提示`,
+      ),
     ).toBeInTheDocument();
+    fireEvent.click(
+      screen.getByRole('button', { name: `扫描提示，${expectedCount} 项` }),
+    );
     for (const warning of [...scanWarnings, ...rootWarnings]) {
       expect(screen.getByText(warning)).toBeInTheDocument();
     }
