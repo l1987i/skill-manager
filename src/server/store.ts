@@ -120,15 +120,17 @@ export class UserStore {
       });
     }
     let loadedData: UserData;
+    let needsMigrationWrite = false;
     if (isRecord(parsed) && parsed.version === 1) {
       const legacyData = validateLegacyUserData(parsed);
       const now = this.#timestamp({ updatedAt: legacyData.updatedAt });
       loadedData = migrateLegacyUserData(legacyData, now);
-      await this.#writeData(loadedData);
+      needsMigrationWrite = true;
     } else {
       loadedData = validateUserData(parsed);
     }
     await this.#cleanupStaleArtifacts();
+    if (needsMigrationWrite) await this.#writeData(loadedData);
     this.#data = loadedData;
     return cloneUserData(loadedData);
   }

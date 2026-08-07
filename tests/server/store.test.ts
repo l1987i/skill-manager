@@ -1,4 +1,5 @@
 import {
+  mkdir,
   mkdtemp,
   readFile,
   readdir,
@@ -18,6 +19,7 @@ import {
 } from '../../src/server/tagger.js';
 import type {
   SkillRecord,
+  SkillSource,
   UpdateSkillStateRequest,
   UserData,
 } from '../../src/shared/types.js';
@@ -248,6 +250,33 @@ describe('UserStore v1 migration and v2 loading', () => {
       code: 'INVALID_DATA',
     });
     expect(await readFile(dataPath, 'utf8')).toBe(contents);
+  });
+
+  it('preserves v1 core bytes when stale artifact cleanup fails', async () => {
+    const dataPath = await temporaryStorePath();
+    const contents = JSON.stringify({
+      version: 1,
+      categories: [],
+      skills: {},
+      updatedAt: OLD,
+    });
+    await writeFile(dataPath, contents);
+    const staleDirectory = join(
+      dataPath,
+      '..',
+      '.user-data.json.skill-manager-blocked.tmp',
+    );
+    await mkdir(staleDirectory);
+    await writeFile(join(staleDirectory, 'non-empty'), 'blocked');
+    const store = new UserStore(dataPath, { now: () => new Date(NOW) });
+
+    await expect(store.load()).rejects.toMatchObject({
+      code: 'PERSISTENCE_ERROR',
+    });
+    expect(await readFile(dataPath, 'utf8')).toBe(contents);
+    await expect(
+      store.updateSkill('skill', { favorite: true }),
+    ).rejects.toMatchObject({ code: 'NOT_LOADED' });
   });
 });
 
@@ -772,7 +801,7 @@ describe('UserStore skill updates and one-time classification', () => {
               plugin: {
                 name: 'plugin',
                 marketplace: null,
-              } as SkillRecord['sources'][number]['plugin'],
+              } as unknown as NonNullable<SkillSource['plugin']>,
             },
           ],
         }),
@@ -788,7 +817,7 @@ describe('UserStore skill updates and one-time classification', () => {
               plugin: {
                 name: 'plugin',
                 version: null,
-              } as SkillRecord['sources'][number]['plugin'],
+              } as unknown as NonNullable<SkillSource['plugin']>,
             },
           ],
         }),
