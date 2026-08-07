@@ -8,8 +8,8 @@ export interface ToolbarProps {
   onQueryChange: (query: string) => void;
   view: ViewMode;
   onViewChange: (view: ViewMode) => void;
-  sources: readonly SourceKind[];
-  onSourcesChange: (sources: SourceKind[]) => void;
+  source: SourceKind | null;
+  onSourceChange: (source: SourceKind | null) => void;
   health: readonly HealthFilter[];
   onHealthChange: (health: HealthFilter[]) => void;
   scanning: boolean;
@@ -22,8 +22,8 @@ export const Toolbar = ({
   onQueryChange,
   view,
   onViewChange,
-  sources,
-  onSourcesChange,
+  source,
+  onSourceChange,
   health,
   onHealthChange,
   scanning,
@@ -44,16 +44,13 @@ export const Toolbar = ({
     </label>
     <select
       aria-label="工具栏来源筛选"
-      value={sources.length === 1 ? sources[0] : sources.length > 1 ? 'multiple' : 'all'}
+      value={source ?? 'all'}
       onChange={(event) => {
         const value = event.currentTarget.value;
-        onSourcesChange(
-          value === 'all' || value === 'multiple' ? [] : [value as SourceKind],
-        );
+        onSourceChange(value === 'all' ? null : (value as SourceKind));
       }}
     >
       <option value="all">全部来源</option>
-      {sources.length > 1 && <option value="multiple">多个来源</option>}
       <option value="codex">Codex</option>
       <option value="agents">Agents</option>
       <option value="cc-switch">CC Switch</option>

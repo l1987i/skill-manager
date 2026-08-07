@@ -1,56 +1,39 @@
 import {
   CircleAlert,
   CircleCheck,
-  Folder,
   Inbox,
   Library,
   Star,
+  Tag as TagIcon,
 } from 'lucide-react';
 
-import type { Category, SourceKind } from '../../shared/types.js';
+import type { Tag } from '../../shared/types.js';
 import type {
-  CollectionFilter,
   HealthFilter,
   InventoryCounts,
+  ScopeFilter,
 } from '../inventory.js';
 
 export interface SidebarProps {
-  categories: readonly Category[];
+  tags: readonly Tag[];
   counts: InventoryCounts;
-  collection: CollectionFilter;
-  onCollectionChange: (collection: CollectionFilter) => void;
-  sources: readonly SourceKind[];
-  onSourceToggle: (source: SourceKind) => void;
+  scope: ScopeFilter;
+  onScopeChange: (scope: ScopeFilter) => void;
+  selectedTagIds: readonly string[];
+  onTagPrimary: (tagId: string) => void;
+  onTagToggle: (tagId: string) => void;
   health: readonly HealthFilter[];
   onHealthToggle: (health: HealthFilter) => void;
 }
 
-const SOURCE_LABELS: Record<SourceKind, string> = {
-  codex: 'Codex',
-  agents: 'Agents',
-  'cc-switch': 'CC Switch',
-  plugin: '插件',
-  custom: '自定义',
-};
-
-const SOURCE_KINDS = Object.keys(SOURCE_LABELS) as SourceKind[];
-
-const selected = (
-  current: CollectionFilter,
-  candidate: CollectionFilter,
-): boolean =>
-  current.kind === candidate.kind &&
-  (current.kind !== 'category' ||
-    (candidate.kind === 'category' &&
-      current.categoryId === candidate.categoryId));
-
 export const Sidebar = ({
-  categories,
+  tags,
   counts,
-  collection,
-  onCollectionChange,
-  sources,
-  onSourceToggle,
+  scope,
+  onScopeChange,
+  selectedTagIds,
+  onTagPrimary,
+  onTagToggle,
   health,
   onHealthToggle,
 }: SidebarProps) => (
@@ -64,8 +47,8 @@ export const Sidebar = ({
         <button
           type="button"
           aria-label={`全部技能，${counts.all} 项`}
-          aria-current={selected(collection, { kind: 'all' }) ? 'page' : undefined}
-          onClick={() => onCollectionChange({ kind: 'all' })}
+          aria-current={scope === 'all' ? 'page' : undefined}
+          onClick={() => onScopeChange('all')}
         >
           <Library aria-hidden="true" size={16} />
           <span>全部技能</span>
@@ -74,10 +57,8 @@ export const Sidebar = ({
         <button
           type="button"
           aria-label={`收藏，${counts.favorites} 项`}
-          aria-current={
-            selected(collection, { kind: 'favorites' }) ? 'page' : undefined
-          }
-          onClick={() => onCollectionChange({ kind: 'favorites' })}
+          aria-current={scope === 'favorites' ? 'page' : undefined}
+          onClick={() => onScopeChange('favorites')}
         >
           <Star aria-hidden="true" size={16} />
           <span>收藏</span>
@@ -85,51 +66,46 @@ export const Sidebar = ({
         </button>
         <button
           type="button"
-          aria-label={`未分类，${counts.uncategorized} 项`}
-          aria-current={
-            selected(collection, { kind: 'uncategorized' }) ? 'page' : undefined
-          }
-          onClick={() => onCollectionChange({ kind: 'uncategorized' })}
+          aria-label={`无标签，${counts.untagged} 项`}
+          aria-current={scope === 'untagged' ? 'page' : undefined}
+          onClick={() => onScopeChange('untagged')}
         >
           <Inbox aria-hidden="true" size={16} />
-          <span>未分类</span>
-          <span aria-hidden="true">{counts.uncategorized}</span>
+          <span>无标签</span>
+          <span aria-hidden="true">{counts.untagged}</span>
         </button>
-        {categories.map((category) => {
-          const target: CollectionFilter = {
-            kind: 'category',
-            categoryId: category.id,
-          };
-          const count = counts.categories[category.id] ?? 0;
+      </div>
+      <div className="sidebar-section tag-nav" role="group" aria-label="标签筛选">
+        <h2>标签</h2>
+        {tags.map((tag) => {
+          const count = counts.tags[tag.id] ?? 0;
+          const isSelected = selectedTagIds.includes(tag.id);
           return (
-            <button
-              type="button"
-              key={category.id}
-              aria-label={`${category.name}，${count} 项`}
-              aria-current={selected(collection, target) ? 'page' : undefined}
-              onClick={() => onCollectionChange(target)}
-            >
-              <Folder aria-hidden="true" size={16} />
-              <span>{category.name}</span>
-              <span aria-hidden="true">{count}</span>
-            </button>
+            <div className="tag-filter-row" key={tag.id}>
+              <button
+                className="tag-primary-button"
+                type="button"
+                aria-label={`${tag.name}，${count} 项`}
+                aria-current={
+                  isSelected && selectedTagIds.length === 1 ? 'page' : undefined
+                }
+                aria-pressed={isSelected}
+                onClick={() => onTagPrimary(tag.id)}
+              >
+                <TagIcon aria-hidden="true" size={16} />
+                <span title={tag.name}>{tag.name}</span>
+                <span aria-hidden="true">{count}</span>
+              </button>
+              <input
+                className="tag-toggle-checkbox"
+                type="checkbox"
+                checked={isSelected}
+                aria-label={`${isSelected ? '移出' : '加入'}组合筛选 ${tag.name}`}
+                onChange={() => onTagToggle(tag.id)}
+              />
+            </div>
           );
         })}
-      </div>
-      <div className="sidebar-section" role="group" aria-label="来源筛选">
-        <h2>来源</h2>
-        {SOURCE_KINDS.map((kind) => (
-          <button
-            type="button"
-            key={kind}
-            aria-label={`${SOURCE_LABELS[kind]}，${counts.sources[kind]} 项`}
-            aria-pressed={sources.includes(kind)}
-            onClick={() => onSourceToggle(kind)}
-          >
-            <span>{SOURCE_LABELS[kind]}</span>
-            <span aria-hidden="true">{counts.sources[kind]}</span>
-          </button>
-        ))}
       </div>
       <div className="sidebar-section" role="group" aria-label="状态筛选">
         <h2>状态</h2>

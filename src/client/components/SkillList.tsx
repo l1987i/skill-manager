@@ -1,10 +1,12 @@
 import { Star, TriangleAlert } from 'lucide-react';
 
-import type { SkillRecord } from '../../shared/types.js';
+import type { SkillRecord, Tag } from '../../shared/types.js';
 import { skillHasWarning } from '../inventory.js';
+import { TagBadges } from './TagBadges.js';
 
 export interface SkillListProps {
   skills: readonly SkillRecord[];
+  tags: readonly Tag[];
   selectedSkillId: string | null;
   onSelect: (skillId: string) => void;
 }
@@ -17,7 +19,7 @@ const SOURCE_LABELS = {
   custom: '自定义',
 } as const;
 
-export const SkillList = ({ skills, selectedSkillId, onSelect }: SkillListProps) => (
+export const SkillList = ({ skills, tags, selectedSkillId, onSelect }: SkillListProps) => (
   <ul className="skill-list" data-testid="inventory-results" aria-label="技能">
     {skills.map((skill) => (
       <li key={skill.id}>
@@ -33,6 +35,7 @@ export const SkillList = ({ skills, selectedSkillId, onSelect }: SkillListProps)
           </div>
           <h2 title={skill.title}>{skill.title}</h2>
           <p className="skill-description" title={skill.description}>{skill.description}</p>
+          <TagBadges skillTagIds={skill.tagIds} tags={tags} />
           <p className="prompt-preview">{skill.prompt.text}</p>
           <div className="skill-state-icons">
             {skill.favorite && (

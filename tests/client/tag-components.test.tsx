@@ -1,0 +1,313 @@
+import { fireEvent, render, screen, within } from '@testing-library/react';
+import { describe, expect, it, vi } from 'vitest';
+
+import { Sidebar } from '../../src/client/components/Sidebar.js';
+import { SkillGrid } from '../../src/client/components/SkillGrid.js';
+import { SkillList } from '../../src/client/components/SkillList.js';
+import { TagBadges } from '../../src/client/components/TagBadges.js';
+import { Toolbar } from '../../src/client/components/Toolbar.js';
+import type { InventoryCounts } from '../../src/client/inventory.js';
+import type { SkillRecord, Tag } from '../../src/shared/types.js';
+
+const makeTag = (id: string, name: string): Tag => ({
+  id,
+  name,
+  ruleKey: null,
+  createdAt: '2026-08-07T00:00:00.000Z',
+  updatedAt: '2026-08-07T00:00:00.000Z',
+});
+
+const tags = [
+  makeTag('product', '产品'),
+  makeTag('__proto__', '原型安全'),
+];
+
+const displayTags = [
+  makeTag('one', '标签一'),
+  makeTag('two', '标签二'),
+  makeTag('three', '标签三'),
+  makeTag('four', '标签四'),
+];
+
+const tagCounts = Object.create(null) as Record<string, number>;
+tagCounts.product = 5;
+tagCounts.__proto__ = 1;
+
+const makeSkill = (overrides: Partial<SkillRecord> = {}): SkillRecord => ({
+  id: 'skill-one',
+  canonicalName: 'skill-one',
+  title: 'Skill One',
+  description: 'A useful skill.',
+  prompt: { text: 'Use this skill.', generated: false },
+  sources: [
+    {
+      kind: 'codex',
+      root: '/codex',
+      path: '/codex/skill-one/SKILL.md',
+      healthy: true,
+      warnings: [],
+    },
+  ],
+  favorite: false,
+  tagIds: [],
+  note: '',
+  warnings: [],
+  ...overrides,
+});
+
+const counts: InventoryCounts = {
+  all: 8,
+  favorites: 3,
+  untagged: 2,
+  tags: tagCounts,
+  sources: { codex: 2, agents: 1, 'cc-switch': 1, plugin: 2, custom: 2 },
+  healthy: 6,
+  warning: 2,
+};
+
+const sidebarProps = {
+  tags,
+  counts,
+  scope: 'favorites' as const,
+  onScopeChange: vi.fn(),
+  selectedTagIds: ['product'] as readonly string[],
+  onTagPrimary: vi.fn(),
+  onTagToggle: vi.fn(),
+  health: ['warning'] as const,
+  onHealthToggle: vi.fn(),
+};
+
+describe('Sidebar', () => {
+  it('orders scope, tag, and health controls without a source group', () => {
+    render(<Sidebar {...sidebarProps} />);
+
+    const nav = screen.getByRole('navigation', { name: '技能库' });
+    const labels = within(nav)
+      .getAllByRole('button')
+      .map((button) => button.getAttribute('aria-label'));
+
+    expect(labels).toEqual([
+      '全部技能，8 项',
+      '收藏，3 项',
+      '无标签，2 项',
+      '产品，5 项',
+      '原型安全，1 项',
+      '正常，6 项',
+      '有警告，2 项',
+    ]);
+    expect(screen.getByRole('heading', { name: '标签' })).toBeInTheDocument();
+    expect(screen.queryByRole('group', { name: '来源筛选' })).not.toBeInTheDocument();
+  });
+
+  it('exposes scope selection and reports scope changes', () => {
+    const onScopeChange = vi.fn();
+    render(<Sidebar {...sidebarProps} onScopeChange={onScopeChange} />);
+
+    expect(screen.getByRole('button', { name: '收藏，3 项' })).toHaveAttribute(
+      'aria-current',
+      'page',
+    );
+    fireEvent.click(screen.getByRole('button', { name: '无标签，2 项' }));
+
+    expect(onScopeChange).toHaveBeenCalledWith('untagged');
+  });
+
+  it('reports primary tag selection and exposes selected state', () => {
+    const onTagPrimary = vi.fn();
+    render(<Sidebar {...sidebarProps} onTagPrimary={onTagPrimary} />);
+
+    const selectedTag = screen.getByRole('button', { name: '产品，5 项' });
+    expect(selectedTag).toHaveAttribute('aria-pressed', 'true');
+    expect(selectedTag).toHaveAttribute('aria-current', 'page');
+    fireEvent.click(screen.getByRole('button', { name: '原型安全，1 项' }));
+
+    expect(onTagPrimary).toHaveBeenCalledWith('__proto__');
+  });
+
+  it('uses independent checkbox controls with dynamic labels', () => {
+    const onTagPrimary = vi.fn();
+    const onTagToggle = vi.fn();
+    render(
+      <Sidebar
+        {...sidebarProps}
+        onTagPrimary={onTagPrimary}
+        onTagToggle={onTagToggle}
+      />,
+    );
+
+    const remove = screen.getByRole('checkbox', {
+      name: '移出组合筛选 产品',
+    });
+    const add = screen.getByRole('checkbox', {
+      name: '加入组合筛选 原型安全',
+    });
+    expect(remove).toBeChecked();
+    expect(add).not.toBeChecked();
+
+    fireEvent.click(remove);
+    fireEvent.click(add);
+
+    expect(onTagToggle).toHaveBeenNthCalledWith(1, 'product');
+    expect(onTagToggle).toHaveBeenNthCalledWith(2, '__proto__');
+    expect(onTagPrimary).not.toHaveBeenCalled();
+  });
+
+  it('keeps every selected tag visibly pressed during combination filtering', () => {
+    render(
+      <Sidebar
+        {...sidebarProps}
+        selectedTagIds={['product', '__proto__']}
+      />,
+    );
+
+    for (const name of ['产品，5 项', '原型安全，1 项']) {
+      expect(screen.getByRole('button', { name })).toHaveAttribute(
+        'aria-pressed',
+        'true',
+      );
+    }
+  });
+});
+
+const toolbarProps = {
+  query: '',
+  onQueryChange: vi.fn(),
+  view: 'grid' as const,
+  onViewChange: vi.fn(),
+  source: null,
+  onSourceChange: vi.fn(),
+  health: [] as const,
+  onHealthChange: vi.fn(),
+  scanning: false,
+  rescanBlockedReason: '',
+  onRescan: vi.fn(),
+};
+
+describe('Toolbar', () => {
+  it('uses a single source selector without a multiple option', () => {
+    const { rerender } = render(<Toolbar {...toolbarProps} />);
+    const sourceSelect = screen.getByRole('combobox', {
+      name: '工具栏来源筛选',
+    });
+
+    expect(sourceSelect).not.toHaveAttribute('multiple');
+    expect(sourceSelect).toHaveValue('all');
+    expect(
+      within(sourceSelect).queryByRole('option', { name: '多个来源' }),
+    ).not.toBeInTheDocument();
+
+    rerender(<Toolbar {...toolbarProps} source="codex" />);
+    expect(sourceSelect).toHaveValue('codex');
+  });
+
+  it('reports a source kind or null for all sources', () => {
+    const onSourceChange = vi.fn();
+    render(
+      <Toolbar {...toolbarProps} source="codex" onSourceChange={onSourceChange} />,
+    );
+    const sourceSelect = screen.getByRole('combobox', {
+      name: '工具栏来源筛选',
+    });
+
+    fireEvent.change(sourceSelect, { target: { value: 'agents' } });
+    fireEvent.change(sourceSelect, { target: { value: 'all' } });
+
+    expect(onSourceChange).toHaveBeenNthCalledWith(1, 'agents');
+    expect(onSourceChange).toHaveBeenNthCalledWith(2, null);
+  });
+});
+
+describe('TagBadges', () => {
+  it('keeps an accessible empty container when a skill has no tags', () => {
+    const { container } = render(
+      <TagBadges skillTagIds={[]} tags={displayTags} />,
+    );
+
+    expect(screen.getByRole('list', { name: '技能标签' })).toBeInTheDocument();
+    expect(container.querySelector('.skill-tags')).toBeInTheDocument();
+    expect(container.querySelectorAll('.tag-badge')).toHaveLength(0);
+  });
+
+  it('renders one resolved tag', () => {
+    const { container } = render(
+      <TagBadges skillTagIds={['two']} tags={displayTags} />,
+    );
+
+    expect(container.querySelectorAll('.tag-badge')).toHaveLength(1);
+    expect(screen.getByText('标签二')).toBeInTheDocument();
+  });
+
+  it('renders up to three resolved tags', () => {
+    const { container } = render(
+      <TagBadges
+        skillTagIds={['one', 'two', 'three']}
+        tags={displayTags}
+      />,
+    );
+
+    expect(container.querySelectorAll('.tag-badge')).toHaveLength(3);
+    expect(screen.queryByText(/^\+/u)).not.toBeInTheDocument();
+  });
+
+  it('uses inventory order, ignores unknown IDs, and summarizes overflow', () => {
+    const { container } = render(
+      <TagBadges
+        skillTagIds={['four', 'unknown', 'two', 'one', 'three']}
+        tags={displayTags}
+      />,
+    );
+    const tagContainer = screen.getByRole('list', { name: '技能标签' });
+
+    expect(within(tagContainer).getAllByRole('listitem')).toHaveLength(4);
+    expect(
+      [...container.querySelectorAll('.tag-badge')].map(
+        (badge) => badge.textContent,
+      ),
+    ).toEqual(['标签一', '标签二', '标签三']);
+    expect(
+      screen.getByText('+1', { selector: '.tag-overflow' }),
+    ).toHaveAccessibleName('还有 1 个标签');
+    expect(screen.queryByText('unknown')).not.toBeInTheDocument();
+  });
+});
+
+describe.each([
+  ['grid', SkillGrid, '.skill-card'],
+  ['list', SkillList, '.skill-row'],
+] as const)('Skill%s tags', (_view, Component, itemSelector) => {
+  it('keeps source and tag regions distinct for zero and four tags', () => {
+    const skills = [
+      makeSkill({ id: 'untagged', title: 'Untagged skill' }),
+      makeSkill({
+        id: 'tagged',
+        title: 'Tagged skill',
+        tagIds: ['four', 'three', 'two', 'one'],
+      }),
+    ];
+    const { container } = render(
+      <Component
+        skills={skills}
+        tags={displayTags}
+        selectedSkillId={null}
+        onSelect={vi.fn()}
+      />,
+    );
+    const items = [...container.querySelectorAll(itemSelector)];
+
+    expect(items).toHaveLength(2);
+    for (const item of items) {
+      expect(item.querySelector('.source-badges')).toBeInTheDocument();
+      expect(item.querySelector('.skill-tags')).toBeInTheDocument();
+      expect(item.querySelector('.source-badges')).toHaveTextContent('Codex');
+    }
+    expect(items[0]?.querySelectorAll('.tag-badge')).toHaveLength(0);
+    expect(items[1]?.querySelectorAll('.tag-badge')).toHaveLength(3);
+    expect(items[1]?.querySelector('.tag-overflow')).toHaveTextContent('+1');
+    expect(items[1]?.querySelector('.source-badges')).not.toHaveTextContent(
+      '标签一',
+    );
+    expect(items[1]?.querySelector('.skill-tags')).not.toHaveTextContent(
+      'Codex',
+    );
+  });
+});
