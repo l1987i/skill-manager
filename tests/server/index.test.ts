@@ -35,6 +35,8 @@ const configFor = (directory: string): ManagerConfig => ({
   warnings: [],
 });
 
+const repositoryRoot = process.cwd();
+
 const errno = (code: string): NodeJS.ErrnoException =>
   Object.assign(new Error(code), { code });
 
@@ -264,5 +266,30 @@ describe('server startup', () => {
       },
       { kind: 'custom', path: customRoot },
     ]);
+  });
+
+  it('resolves production client assets independently from the working directory', async () => {
+    const homeDirectory = await mkdtemp(
+      path.join(os.tmpdir(), 'skill-production-home-'),
+    );
+    const applicationSupportDirectory = path.join(homeDirectory, 'app-support');
+    const unrelatedWorkingDirectory = await mkdtemp(
+      path.join(os.tmpdir(), 'skill-production-cwd-'),
+    );
+    await mkdir(applicationSupportDirectory, { recursive: true });
+
+    process.chdir(unrelatedWorkingDirectory);
+    try {
+      const dependencies = await createProductionDependencies({
+        homeDirectory,
+        applicationSupportDirectory,
+      });
+
+      expect(dependencies.staticClientPath).toBe(
+        path.join(repositoryRoot, 'dist/client'),
+      );
+    } finally {
+      process.chdir(repositoryRoot);
+    }
   });
 });

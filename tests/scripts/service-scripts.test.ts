@@ -321,7 +321,7 @@ describe('service script contracts', () => {
 });
 
 describe('install-service.sh', () => {
-  it('builds and atomically installs a valid owner-only LaunchAgent from paths with spaces', async () => {
+  it('builds and atomically installs a valid owner-only LaunchAgent without a protected project working directory', async () => {
     const fixture = await makeFixture();
     const result = await runScript(fixture, fixture.installPath);
 
@@ -354,9 +354,9 @@ describe('install-service.sh', () => {
         resolvedAppSupportDirectory,
         'service.out.log',
       ),
-      WorkingDirectory: resolvedProjectRoot,
     });
     expect(plist).not.toHaveProperty('EnvironmentVariables');
+    expect(plist).not.toHaveProperty('WorkingDirectory');
     expect((await stat(fixture.appSupportDirectory)).mode & 0o777).toBe(0o700);
     expect((await stat(fixture.plistPath)).mode & 0o777).toBe(0o600);
 

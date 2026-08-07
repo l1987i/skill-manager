@@ -143,7 +143,6 @@ create_plist() {
   plutil -insert ProgramArguments -array "$temporary_plist"
   plutil -insert ProgramArguments.0 -string "$NODE_PATH" "$temporary_plist"
   plutil -insert ProgramArguments.1 -string "$SERVER_ENTRY" "$temporary_plist"
-  plutil -insert WorkingDirectory -string "$REPOSITORY_ROOT" "$temporary_plist"
   plutil -insert RunAtLoad -bool true "$temporary_plist"
   plutil -insert KeepAlive -dictionary "$temporary_plist"
   plutil -insert KeepAlive.SuccessfulExit -bool false "$temporary_plist"

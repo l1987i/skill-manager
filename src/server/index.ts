@@ -10,7 +10,7 @@ import {
   type FileHandle,
 } from 'node:fs/promises';
 import path from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import type express from 'express';
 
@@ -128,6 +128,13 @@ const productionOptionsFor = (
 };
 
 const TOKEN_FILE_PATTERN = /^[0-9a-f]{64}$/;
+const DEFAULT_STATIC_CLIENT_PATH = path.resolve(
+  path.dirname(fileURLToPath(import.meta.url)),
+  '..',
+  '..',
+  'dist',
+  'client',
+);
 
 const invalidToken = (): StartupError =>
   new StartupError('INVALID_TOKEN', '访问凭证文件格式无效。');
@@ -272,7 +279,7 @@ export const createProductionDependencies = async (
     token,
     store,
     staticClientPath:
-      options.staticClientPath ?? path.resolve('dist', 'client'),
+      options.staticClientPath ?? DEFAULT_STATIC_CLIENT_PATH,
     logger: options.logger ?? console,
     scan: options.scan,
   };
@@ -336,7 +343,7 @@ export const startServer = async (
     staticClientPath:
       production?.staticClientPath ??
       options.staticClientPath ??
-      path.resolve('dist', 'client'),
+      DEFAULT_STATIC_CLIENT_PATH,
     logger,
   };
   const scan = production?.scan ?? options.scan;
