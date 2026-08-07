@@ -5,11 +5,12 @@ import {
   deriveFacetCounts,
   deriveInventoryCounts,
   filterSkills,
+  LEGACY_PREFERENCES_KEY,
   loadPreferences,
   PREFERENCES_KEY,
   savePreferences,
 } from '../../src/client/inventory.js';
-import type { Category, SkillRecord } from '../../src/shared/types.js';
+import type { SkillRecord, Tag } from '../../src/shared/types.js';
 
 const makeSkill = (overrides: Partial<SkillRecord> = {}): SkillRecord => ({
   id: 'skill-one',
@@ -27,202 +28,177 @@ const makeSkill = (overrides: Partial<SkillRecord> = {}): SkillRecord => ({
     },
   ],
   favorite: false,
-  categoryId: null,
+  tagIds: [],
   note: '',
   warnings: [],
   ...overrides,
 });
 
+const makeTag = (id: string, name: string): Tag => ({
+  id,
+  name,
+  ruleKey: null,
+  createdAt: '2026-08-07T00:00:00.000Z',
+  updatedAt: '2026-08-07T00:00:00.000Z',
+});
+
+const baseFilters = {
+  query: '',
+  source: null,
+  health: [],
+  scope: 'all',
+  selectedTagIds: [],
+} as const;
+
 describe('filterSkills', () => {
-  it('matches a skill by canonical name', () => {
-    const skill = makeSkill({
-      canonicalName: 'maie-requirement-clarifier',
-      title: '需求澄清',
-      description: '把模糊想法变清晰。',
-      prompt: { text: '先确认目标。', generated: false },
-    });
-
-    expect(
-      filterSkills([skill], {
-        query: 'MAIE-REQUIREMENT',
-        sources: [],
-        health: [],
-        collection: { kind: 'all' },
-      }).map(({ id }) => id),
-    ).toEqual(['skill-one']);
-  });
-
-  it('matches normalized Unicode text in a personal note', () => {
+  it('uses AND semantics for multiple selected tags', () => {
     const skills = [
-      makeSkill({ id: 'other', title: 'Other' }),
-      makeSkill({
-        id: 'pm-make',
-        canonicalName: 'pm-make',
-        title: 'PM Make',
-        note: '适合在  PRD\n前使用',
-      }),
+      makeSkill({ id: 'both', tagIds: ['product', 'research'] }),
+      makeSkill({ id: 'product-only', tagIds: ['product'] }),
+      makeSkill({ id: 'research-only', tagIds: ['research'] }),
     ];
 
     expect(
       filterSkills(skills, {
-        query: '  prd   前使用 ',
-        sources: [],
-        health: [],
-        collection: { kind: 'all' },
+        ...baseFilters,
+        selectedTagIds: ['product', 'research'],
       }).map(({ id }) => id),
-    ).toEqual(['pm-make']);
+    ).toEqual(['both']);
   });
 
-  it('uses OR within sources and health but AND across filter groups', () => {
+  it('combines favorites and tags across filter groups', () => {
     const skills = [
+      makeSkill({ id: 'favorite-match', favorite: true, tagIds: ['product'] }),
+      makeSkill({ id: 'not-favorite', tagIds: ['product'] }),
+      makeSkill({ id: 'wrong-tag', favorite: true, tagIds: ['research'] }),
+    ];
+
+    expect(
+      filterSkills(skills, {
+        ...baseFilters,
+        scope: 'favorites',
+        selectedTagIds: ['product'],
+      }).map(({ id }) => id),
+    ).toEqual(['favorite-match']);
+  });
+
+  it('treats only skills with no tag IDs as untagged', () => {
+    const skills = [
+      makeSkill({ id: 'untagged', tagIds: [] }),
+      makeSkill({ id: 'tagged', tagIds: ['product'] }),
+    ];
+
+    expect(
+      filterSkills(skills, { ...baseFilters, scope: 'untagged' }).map(
+        ({ id }) => id,
+      ),
+    ).toEqual(['untagged']);
+  });
+
+  it('uses one source selection and preserves OR within health', () => {
+    const source = (kind: 'codex' | 'agents') => ({
+      kind,
+      root: `/${kind}`,
+      path: `/${kind}/SKILL.md`,
+      healthy: true,
+      warnings: [],
+    });
+    const skills = [
+      makeSkill({ id: 'codex-healthy', sources: [source('codex')] }),
       makeSkill({
-        id: 'codex-healthy',
-        favorite: true,
-        categoryId: 'product',
-        sources: [
-          {
-            kind: 'codex',
-            root: '/codex',
-            path: '/codex/healthy/SKILL.md',
-            healthy: true,
-            warnings: [],
-          },
-        ],
-      }),
-      makeSkill({
-        id: 'agents-warning',
-        favorite: true,
-        categoryId: 'product',
+        id: 'codex-warning',
+        sources: [source('codex')],
         warnings: ['Prompt conflict'],
-        sources: [
-          {
-            kind: 'agents',
-            root: '/agents',
-            path: '/agents/warning/SKILL.md',
-            healthy: true,
-            warnings: [],
-          },
-        ],
       }),
-      makeSkill({
-        id: 'plugin-warning',
-        favorite: false,
-        categoryId: 'product',
-        sources: [
-          {
-            kind: 'plugin',
-            root: '/plugin',
-            path: '/plugin/warning/SKILL.md',
-            healthy: false,
-            warnings: ['Root unavailable'],
-          },
-        ],
-      }),
-      makeSkill({ id: 'uncategorized' }),
+      makeSkill({ id: 'agents-healthy', sources: [source('agents')] }),
     ];
 
     expect(
       filterSkills(skills, {
-        query: '',
-        sources: ['codex', 'agents'],
+        ...baseFilters,
+        source: 'codex',
         health: ['healthy', 'warning'],
-        collection: { kind: 'favorites' },
       }).map(({ id }) => id),
-    ).toEqual(['codex-healthy', 'agents-warning']);
-  });
-
-  it('matches category name and source kind while preserving server order', () => {
-    const skills = [
-      makeSkill({
-        id: 'second',
-        categoryId: 'product',
-        sources: [
-          {
-            kind: 'cc-switch',
-            root: '/switch',
-            path: '/switch/second/SKILL.md',
-            healthy: true,
-            warnings: [],
-          },
-        ],
-      }),
-      makeSkill({ id: 'first', categoryId: 'product' }),
-    ];
-
-    const categoryMatch = filterSkills(skills, {
-      query: '产品 策划',
-      sources: [],
-      health: [],
-      collection: { kind: 'all' },
-      categoryNames: { product: '产品 策划' },
-    });
-    const sourceMatch = filterSkills(skills, {
-      query: 'CC Switch',
-      sources: [],
-      health: [],
-      collection: { kind: 'all' },
-    });
-
-    expect(categoryMatch.map(({ id }) => id)).toEqual(['second', 'first']);
-    expect(sourceMatch.map(({ id }) => id)).toEqual(['second']);
-  });
-
-  it('supports uncategorized and category collections', () => {
-    const skills = [
-      makeSkill({ id: 'uncategorized', categoryId: null }),
-      makeSkill({ id: 'product', categoryId: 'product' }),
-      makeSkill({ id: 'research', categoryId: 'research' }),
-    ];
-
-    const base = { query: '', sources: [], health: [] } as const;
+    ).toEqual(['codex-healthy', 'codex-warning']);
     expect(
       filterSkills(skills, {
-        ...base,
-        collection: { kind: 'uncategorized' },
+        ...baseFilters,
+        source: 'codex',
+        health: ['healthy'],
       }).map(({ id }) => id),
-    ).toEqual(['uncategorized']);
+    ).toEqual(['codex-healthy']);
+  });
+
+  it.each([
+    ['标签中文名称', '产品 策划'],
+    ['source kind', 'CC-SWITCH'],
+    ['中文来源名', '插件'],
+    ['备注', 'PRD 前使用'],
+    ['prompt', '确认目标'],
+  ])('searches %s with normalized text', (_field, query) => {
+    const skill = makeSkill({
+      id: 'match',
+      tagIds: ['product'],
+      note: '适合在  PRD\n前使用',
+      prompt: { text: '先确认目标。', generated: false },
+      sources: [
+        {
+          kind: 'cc-switch',
+          root: '/switch',
+          path: '/switch/SKILL.md',
+          healthy: true,
+          warnings: [],
+        },
+        {
+          kind: 'plugin',
+          root: '/plugin',
+          path: '/plugin/SKILL.md',
+          healthy: true,
+          warnings: [],
+        },
+      ],
+    });
+
     expect(
-      filterSkills(skills, {
-        ...base,
-        collection: { kind: 'category', categoryId: 'product' },
+      filterSkills([makeSkill({ id: 'other' }), skill], {
+        ...baseFilters,
+        query,
+        tagNames: { product: '产品 策划' },
       }).map(({ id }) => id),
-    ).toEqual(['product']);
+    ).toEqual(['match']);
   });
 });
 
 describe('deriveInventoryCounts', () => {
-  it('derives collection, category, source, and warning counts', () => {
-    const categories: Category[] = [
-      {
-        id: 'product',
-        name: '产品',
-        createdAt: '2026-08-07T00:00:00.000Z',
-        updatedAt: '2026-08-07T00:00:00.000Z',
-      },
-    ];
+  it('counts one skill in every associated tag and deduplicates source kinds', () => {
+    const tags = [makeTag('product', '产品'), makeTag('research', '研究')];
+    const duplicateCodexSource = {
+      kind: 'codex' as const,
+      root: '/codex',
+      path: '/codex/SKILL.md',
+      healthy: true,
+      warnings: [],
+    };
     const skills = [
-      makeSkill({ id: 'favorite', favorite: true, categoryId: 'product' }),
       makeSkill({
-        id: 'warning',
+        id: 'both',
+        favorite: true,
+        tagIds: ['product', 'research'],
+        sources: [duplicateCodexSource, { ...duplicateCodexSource }],
+      }),
+      makeSkill({
+        id: 'untagged-warning',
         warnings: ['Conflict'],
-        sources: [
-          {
-            kind: 'agents',
-            root: '/agents',
-            path: '/agents/warning/SKILL.md',
-            healthy: true,
-            warnings: [],
-          },
-        ],
+        tagIds: [],
       }),
     ];
 
-    expect(deriveInventoryCounts(skills, categories)).toEqual({
+    expect(deriveInventoryCounts(skills, tags)).toEqual({
       all: 2,
       favorites: 1,
-      uncategorized: 1,
-      categories: { product: 1 },
-      sources: { codex: 0, agents: 1, 'cc-switch': 0, plugin: 0, custom: 1 },
+      untagged: 1,
+      tags: { product: 1, research: 1 },
+      sources: { codex: 1, agents: 0, 'cc-switch': 0, plugin: 0, custom: 1 },
       healthy: 1,
       warning: 1,
     });
@@ -230,89 +206,95 @@ describe('deriveInventoryCounts', () => {
 });
 
 describe('deriveFacetCounts', () => {
-  it('ignores each facet selection while honoring query and the other groups', () => {
-    const categories: Category[] = [
-      {
-        id: 'product',
-        name: '产品',
-        createdAt: '2026-08-07T00:00:00.000Z',
-        updatedAt: '2026-08-07T00:00:00.000Z',
-      },
-    ];
-    const skills = [
-      makeSkill({
-        id: 'codex-healthy',
-        favorite: true,
-        categoryId: 'product',
-        sources: [
-          {
-            kind: 'codex',
-            root: '/codex',
-            path: '/codex/healthy/SKILL.md',
-            healthy: true,
-            warnings: [],
-          },
-        ],
-      }),
-      makeSkill({
-        id: 'agents-healthy',
-        categoryId: 'product',
-        sources: [
-          {
-            kind: 'agents',
-            root: '/agents',
-            path: '/agents/healthy/SKILL.md',
-            healthy: true,
-            warnings: [],
-          },
-        ],
-      }),
-      makeSkill({
-        id: 'codex-warning',
-        categoryId: 'product',
-        warnings: ['Conflict'],
-        sources: [
-          {
-            kind: 'codex',
-            root: '/codex',
-            path: '/codex/warning/SKILL.md',
-            healthy: true,
-            warnings: [],
-          },
-        ],
-      }),
-      makeSkill({ id: 'outside', categoryId: null }),
-    ];
+  const tags = [
+    makeTag('a', '标签 A'),
+    makeTag('b', '标签 B'),
+    makeTag('c', '标签 C'),
+  ];
+  const source = (kind: 'codex' | 'agents' | 'plugin') => ({
+    kind,
+    root: `/${kind}`,
+    path: `/${kind}/SKILL.md`,
+    healthy: true,
+    warnings: [],
+  });
+  const skills = [
+    makeSkill({
+      id: 'codex-ab',
+      favorite: true,
+      tagIds: ['a', 'b'],
+      sources: [source('codex')],
+    }),
+    makeSkill({
+      id: 'codex-abc',
+      favorite: true,
+      tagIds: ['a', 'b', 'c'],
+      sources: [source('codex')],
+    }),
+    makeSkill({
+      id: 'agents-ab',
+      tagIds: ['a', 'b'],
+      sources: [source('agents')],
+    }),
+    makeSkill({
+      id: 'plugin-abc',
+      favorite: true,
+      tagIds: ['a', 'b', 'c'],
+      sources: [source('plugin')],
+    }),
+    makeSkill({
+      id: 'codex-warning-ab',
+      favorite: true,
+      tagIds: ['a', 'b'],
+      sources: [source('codex')],
+      warnings: ['Conflict'],
+    }),
+    makeSkill({
+      id: 'codex-a',
+      tagIds: ['a'],
+      sources: [source('codex')],
+    }),
+    makeSkill({
+      id: 'codex-untagged',
+      favorite: true,
+      sources: [source('codex')],
+    }),
+  ];
 
+  it('removes only the candidate tag while retaining all other filters', () => {
     expect(
-      deriveFacetCounts(skills, categories, {
-        query: '',
-        sources: ['codex'],
+      deriveFacetCounts(skills, tags, {
+        ...baseFilters,
+        source: 'codex',
         health: ['healthy'],
-        collection: { kind: 'category', categoryId: 'product' },
-        categoryNames: { product: '产品' },
+        scope: 'favorites',
+        selectedTagIds: ['a', 'b'],
       }),
     ).toEqual({
-      all: 1,
-      favorites: 1,
-      uncategorized: 0,
-      categories: { product: 1 },
-      sources: { codex: 1, agents: 1, 'cc-switch': 0, plugin: 0, custom: 0 },
-      healthy: 1,
+      all: 2,
+      favorites: 2,
+      untagged: 0,
+      tags: { a: 2, b: 2, c: 1 },
+      sources: { codex: 2, agents: 0, 'cc-switch': 0, plugin: 1, custom: 0 },
+      healthy: 2,
       warning: 1,
     });
+  });
+
+  it('ignores the current scope while retaining query, source, and health', () => {
+    expect(
+      deriveFacetCounts(skills, tags, {
+        ...baseFilters,
+        source: 'codex',
+        health: ['healthy'],
+        scope: 'untagged',
+      }),
+    ).toMatchObject({ all: 4, favorites: 3, untagged: 1 });
   });
 });
 
 describe('inventory preferences', () => {
-  it('falls back for missing, malformed, or stale storage', () => {
-    for (const raw of [null, '{oops', JSON.stringify({ version: 0, view: 'list' })]) {
-      const storage = { getItem: () => raw };
-      expect(loadPreferences(storage)).toEqual(DEFAULT_PREFERENCES);
-    }
-  });
-
-  it('round-trips only versioned view and filter preferences', () => {
+  it('round-trips v2 preferences through only the v2 key', () => {
     const values = new Map<string, string>();
     const storage = {
       getItem: (key: string) => values.get(key) ?? null,
@@ -320,20 +302,203 @@ describe('inventory preferences', () => {
     };
 
     savePreferences(storage, {
-      version: 1,
+      version: 2,
       view: 'list',
-      sources: ['codex', 'plugin'],
+      source: 'plugin',
       health: ['warning'],
-      collection: { kind: 'category', categoryId: 'product' },
+      scope: 'favorites',
+      selectedTagIds: ['product'],
     });
 
     expect([...values.keys()]).toEqual([PREFERENCES_KEY]);
     expect(loadPreferences(storage)).toEqual({
+      version: 2,
+      view: 'list',
+      source: 'plugin',
+      health: ['warning'],
+      scope: 'favorites',
+      selectedTagIds: ['product'],
+    });
+  });
+
+  it('deduplicates v2 array preferences', () => {
+    const raw = JSON.stringify({
+      version: 2,
+      view: 'grid',
+      source: null,
+      health: ['warning', 'warning', 'healthy'],
+      scope: 'all',
+      selectedTagIds: ['a', 'a', 'b'],
+    });
+
+    expect(loadPreferences({ getItem: () => raw })).toEqual({
+      version: 2,
+      view: 'grid',
+      source: null,
+      health: ['warning', 'healthy'],
+      scope: 'all',
+      selectedTagIds: ['a', 'b'],
+    });
+  });
+
+  it.each([
+    null,
+    '{oops',
+    JSON.stringify({
+      version: 1,
+      view: 'grid',
+      source: null,
+      health: [],
+      scope: 'all',
+      selectedTagIds: [],
+    }),
+    JSON.stringify({
+      version: 2,
+      view: 'tiles',
+      source: null,
+      health: [],
+      scope: 'all',
+      selectedTagIds: [],
+    }),
+    JSON.stringify({
+      version: 2,
+      view: 'grid',
+      source: 'unknown',
+      health: [],
+      scope: 'all',
+      selectedTagIds: [],
+    }),
+    JSON.stringify({
+      version: 2,
+      view: 'grid',
+      source: null,
+      health: ['broken'],
+      scope: 'all',
+      selectedTagIds: [],
+    }),
+    JSON.stringify({
+      version: 2,
+      view: 'grid',
+      source: null,
+      health: [],
+      scope: 'category',
+      selectedTagIds: [],
+    }),
+    JSON.stringify({
+      version: 2,
+      view: 'grid',
+      source: null,
+      health: [],
+      scope: 'all',
+      selectedTagIds: [1],
+    }),
+  ])('falls back for an invalid v2 value %#', (raw) => {
+    expect(loadPreferences({ getItem: () => raw })).toEqual(
+      DEFAULT_PREFERENCES,
+    );
+  });
+
+  it.each([
+    [{ kind: 'all' }, 'all', []],
+    [{ kind: 'favorites' }, 'favorites', []],
+    [{ kind: 'uncategorized' }, 'untagged', []],
+    [{ kind: 'category', categoryId: 'product' }, 'all', ['product']],
+  ] as const)('migrates the v1 %o collection', (collection, scope, selectedTagIds) => {
+    const legacy = JSON.stringify({
       version: 1,
       view: 'list',
-      sources: ['codex', 'plugin'],
-      health: ['warning'],
-      collection: { kind: 'category', categoryId: 'product' },
+      sources: ['codex'],
+      health: ['warning', 'warning'],
+      collection,
     });
+    const storage = {
+      getItem: (key: string) =>
+        key === LEGACY_PREFERENCES_KEY ? legacy : null,
+    };
+
+    expect(loadPreferences(storage)).toEqual({
+      version: 2,
+      view: 'list',
+      source: 'codex',
+      health: ['warning'],
+      scope,
+      selectedTagIds: [...selectedTagIds],
+    });
+  });
+
+  it.each([
+    [[], null],
+    [['agents'], 'agents'],
+    [['codex', 'agents'], null],
+  ] as const)('migrates v1 sources %o to one source', (sources, source) => {
+    const legacy = JSON.stringify({
+      version: 1,
+      view: 'grid',
+      sources,
+      health: [],
+      collection: { kind: 'all' },
+    });
+
+    expect(
+      loadPreferences({
+        getItem: (key: string) =>
+          key === LEGACY_PREFERENCES_KEY ? legacy : null,
+      }),
+    ).toEqual({ ...DEFAULT_PREFERENCES, source });
+  });
+
+  it('prefers a present v2 value over the legacy key', () => {
+    const storage = {
+      getItem: (key: string) =>
+        key === PREFERENCES_KEY
+          ? '{malformed'
+          : JSON.stringify({
+              version: 1,
+              view: 'list',
+              sources: ['codex'],
+              health: [],
+              collection: { kind: 'favorites' },
+            }),
+    };
+
+    expect(loadPreferences(storage)).toEqual(DEFAULT_PREFERENCES);
+  });
+
+  it('falls back when legacy preferences are malformed', () => {
+    const storage = {
+      getItem: (key: string) =>
+        key === LEGACY_PREFERENCES_KEY
+          ? JSON.stringify({
+              version: 1,
+              view: 'grid',
+              sources: ['unknown'],
+              health: [],
+              collection: { kind: 'all' },
+            })
+          : null,
+    };
+
+    expect(loadPreferences(storage)).toEqual(DEFAULT_PREFERENCES);
+  });
+
+  it('falls back when storage reads throw and ignores write failures', () => {
+    expect(
+      loadPreferences({
+        getItem: () => {
+          throw new Error('blocked');
+        },
+      }),
+    ).toEqual(DEFAULT_PREFERENCES);
+
+    expect(() =>
+      savePreferences(
+        {
+          setItem: () => {
+            throw new Error('full');
+          },
+        },
+        DEFAULT_PREFERENCES,
+      ),
+    ).not.toThrow();
   });
 });

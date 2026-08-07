@@ -1,4 +1,4 @@
-import type { Category, SkillRecord, SourceKind } from '../shared/types.js';
+import type { SkillRecord, SourceKind, Tag } from '../shared/types.js';
 
 const SOURCE_KINDS = [
   'codex',
@@ -17,50 +17,51 @@ const SOURCE_SEARCH_LABELS: Record<SourceKind, string> = {
 };
 
 export type HealthFilter = 'healthy' | 'warning';
-
-export type CollectionFilter =
-  | { kind: 'all' }
-  | { kind: 'favorites' }
-  | { kind: 'uncategorized' }
-  | { kind: 'category'; categoryId: string };
+export type ScopeFilter = 'all' | 'favorites' | 'untagged';
+export type ViewMode = 'grid' | 'list';
 
 export interface InventoryFilters {
   query: string;
-  sources: readonly SourceKind[];
+  source: SourceKind | null;
   health: readonly HealthFilter[];
-  collection: CollectionFilter;
-  categoryNames?: Readonly<Record<string, string>>;
+  scope: ScopeFilter;
+  selectedTagIds: readonly string[];
+  tagNames?: Readonly<Record<string, string>>;
 }
 
-export type ViewMode = 'grid' | 'list';
-
 export interface InventoryPreferences {
-  version: 1;
+  version: 2;
   view: ViewMode;
-  sources: SourceKind[];
+  source: SourceKind | null;
   health: HealthFilter[];
-  collection: CollectionFilter;
+  scope: ScopeFilter;
+  selectedTagIds: string[];
 }
 
 export interface InventoryCounts {
   all: number;
   favorites: number;
-  uncategorized: number;
-  categories: Record<string, number>;
+  untagged: number;
+  tags: Record<string, number>;
   sources: Record<SourceKind, number>;
   healthy: number;
   warning: number;
 }
 
-export const PREFERENCES_KEY = 'codex-skill-manager:inventory:v1';
+export const PREFERENCES_KEY = 'codex-skill-manager:inventory:v2';
+export const LEGACY_PREFERENCES_KEY = 'codex-skill-manager:inventory:v1';
 
 export const DEFAULT_PREFERENCES: InventoryPreferences = {
-  version: 1,
+  version: 2,
   view: 'grid',
-  sources: [],
+  source: null,
   health: [],
-  collection: { kind: 'all' },
+  scope: 'all',
+  selectedTagIds: [],
 };
+
+const defaultPreferences = (): InventoryPreferences =>
+  structuredClone(DEFAULT_PREFERENCES);
 
 const normalizeText = (value: string): string =>
   value
@@ -75,20 +76,10 @@ export const skillHasWarning = (skill: SkillRecord): boolean =>
     (source) => !source.healthy || source.warnings.length > 0,
   );
 
-const matchesCollection = (
-  skill: SkillRecord,
-  collection: CollectionFilter,
-): boolean => {
-  switch (collection.kind) {
-    case 'all':
-      return true;
-    case 'favorites':
-      return skill.favorite;
-    case 'uncategorized':
-      return skill.categoryId === null;
-    case 'category':
-      return skill.categoryId === collection.categoryId;
-  }
+const matchesScope = (skill: SkillRecord, scope: ScopeFilter): boolean => {
+  if (scope === 'favorites') return skill.favorite;
+  if (scope === 'untagged') return skill.tagIds.length === 0;
+  return true;
 };
 
 export const filterSkills = (
@@ -98,10 +89,10 @@ export const filterSkills = (
   const query = normalizeText(filters.query);
 
   return skills.filter((skill) => {
-    if (!matchesCollection(skill, filters.collection)) return false;
+    if (!matchesScope(skill, filters.scope)) return false;
     if (
-      filters.sources.length > 0 &&
-      !skill.sources.some((source) => filters.sources.includes(source.kind))
+      filters.source !== null &&
+      !skill.sources.some(({ kind }) => kind === filters.source)
     ) {
       return false;
     }
@@ -111,11 +102,11 @@ export const filterSkills = (
         : 'healthy';
       if (!filters.health.includes(health)) return false;
     }
+    if (!filters.selectedTagIds.every((tagId) => skill.tagIds.includes(tagId))) {
+      return false;
+    }
     if (query.length === 0) return true;
-    const categoryName =
-      skill.categoryId === null
-        ? ''
-        : (filters.categoryNames?.[skill.categoryId] ?? '');
+
     return normalizeText(
       [
         skill.canonicalName,
@@ -123,7 +114,7 @@ export const filterSkills = (
         skill.description,
         skill.prompt.text,
         skill.note,
-        categoryName,
+        ...skill.tagIds.map((tagId) => filters.tagNames?.[tagId] ?? ''),
         ...skill.sources.flatMap(({ kind }) => [kind, SOURCE_SEARCH_LABELS[kind]]),
       ].join(' '),
     ).includes(query);
@@ -132,15 +123,16 @@ export const filterSkills = (
 
 export const deriveInventoryCounts = (
   skills: readonly SkillRecord[],
-  categories: readonly Category[],
+  tags: readonly Tag[],
 ): InventoryCounts => {
   const counts: InventoryCounts = {
     all: skills.length,
     favorites: 0,
-    uncategorized: 0,
-    categories: Object.fromEntries(
-      categories.map(({ id }) => [id, 0]),
-    ) as Record<string, number>,
+    untagged: 0,
+    tags: Object.fromEntries(tags.map(({ id }) => [id, 0])) as Record<
+      string,
+      number
+    >,
     sources: { codex: 0, agents: 0, 'cc-switch': 0, plugin: 0, custom: 0 },
     healthy: 0,
     warning: 0,
@@ -148,11 +140,9 @@ export const deriveInventoryCounts = (
 
   for (const skill of skills) {
     if (skill.favorite) counts.favorites += 1;
-    if (skill.categoryId === null) {
-      counts.uncategorized += 1;
-    } else {
-      counts.categories[skill.categoryId] =
-        (counts.categories[skill.categoryId] ?? 0) + 1;
+    if (skill.tagIds.length === 0) counts.untagged += 1;
+    for (const tagId of new Set(skill.tagIds)) {
+      counts.tags[tagId] = (counts.tags[tagId] ?? 0) + 1;
     }
     for (const kind of new Set(skill.sources.map(({ kind }) => kind))) {
       counts.sources[kind] += 1;
@@ -165,29 +155,45 @@ export const deriveInventoryCounts = (
 
 export const deriveFacetCounts = (
   skills: readonly SkillRecord[],
-  categories: readonly Category[],
+  tags: readonly Tag[],
   filters: InventoryFilters,
 ): InventoryCounts => {
-  const collectionCounts = deriveInventoryCounts(
-    filterSkills(skills, { ...filters, collection: { kind: 'all' } }),
-    categories,
+  const scopeCounts = deriveInventoryCounts(
+    filterSkills(skills, { ...filters, scope: 'all' }),
+    tags,
   );
   const sourceCounts = deriveInventoryCounts(
-    filterSkills(skills, { ...filters, sources: [] }),
-    categories,
+    filterSkills(skills, { ...filters, source: null }),
+    tags,
   );
   const healthCounts = deriveInventoryCounts(
     filterSkills(skills, { ...filters, health: [] }),
-    categories,
+    tags,
   );
+  const tagCounts = Object.fromEntries(
+    tags.map(({ id }) => {
+      const selectedTagIds = filters.selectedTagIds.filter(
+        (selectedId) => selectedId !== id,
+      );
+      const count = filterSkills(skills, {
+        ...filters,
+        selectedTagIds,
+      }).filter((skill) => skill.tagIds.includes(id)).length;
+      return [id, count];
+    }),
+  ) as Record<string, number>;
 
   return {
-    ...collectionCounts,
+    ...scopeCounts,
+    tags: tagCounts,
     sources: sourceCounts.sources,
     healthy: healthCounts.healthy,
     warning: healthCounts.warning,
   };
 };
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null;
 
 const isSourceKind = (value: unknown): value is SourceKind =>
   typeof value === 'string' && SOURCE_KINDS.some((kind) => kind === value);
@@ -195,10 +201,48 @@ const isSourceKind = (value: unknown): value is SourceKind =>
 const isHealthFilter = (value: unknown): value is HealthFilter =>
   value === 'healthy' || value === 'warning';
 
-const parseCollection = (value: unknown): CollectionFilter | undefined => {
-  if (typeof value !== 'object' || value === null || !('kind' in value)) {
-    return undefined;
+const isScopeFilter = (value: unknown): value is ScopeFilter =>
+  value === 'all' || value === 'favorites' || value === 'untagged';
+
+const isStringArray = (value: unknown): value is string[] =>
+  Array.isArray(value) && value.every((item) => typeof item === 'string');
+
+const parseV2Preferences = (raw: string): InventoryPreferences => {
+  try {
+    const value: unknown = JSON.parse(raw);
+    if (
+      !isRecord(value) ||
+      value.version !== 2 ||
+      (value.view !== 'grid' && value.view !== 'list') ||
+      (value.source !== null && !isSourceKind(value.source)) ||
+      !Array.isArray(value.health) ||
+      !value.health.every(isHealthFilter) ||
+      !isScopeFilter(value.scope) ||
+      !isStringArray(value.selectedTagIds)
+    ) {
+      return defaultPreferences();
+    }
+
+    return {
+      version: 2,
+      view: value.view,
+      source: value.source,
+      health: [...new Set(value.health)],
+      scope: value.scope,
+      selectedTagIds: [...new Set(value.selectedTagIds)],
+    };
+  } catch {
+    return defaultPreferences();
   }
+};
+
+interface LegacyCollection {
+  kind: 'all' | 'favorites' | 'uncategorized' | 'category';
+  categoryId?: string;
+}
+
+const parseLegacyCollection = (value: unknown): LegacyCollection | undefined => {
+  if (!isRecord(value)) return undefined;
   if (
     value.kind === 'all' ||
     value.kind === 'favorites' ||
@@ -208,7 +252,6 @@ const parseCollection = (value: unknown): CollectionFilter | undefined => {
   }
   if (
     value.kind === 'category' &&
-    'categoryId' in value &&
     typeof value.categoryId === 'string' &&
     value.categoryId.length > 0
   ) {
@@ -217,38 +260,46 @@ const parseCollection = (value: unknown): CollectionFilter | undefined => {
   return undefined;
 };
 
-const parsePreferences = (raw: string | null): InventoryPreferences => {
-  if (raw === null) return structuredClone(DEFAULT_PREFERENCES);
+const parseLegacyPreferences = (raw: string): InventoryPreferences => {
   try {
     const value: unknown = JSON.parse(raw);
     if (
-      typeof value !== 'object' ||
-      value === null ||
-      !('version' in value) ||
+      !isRecord(value) ||
       value.version !== 1 ||
-      !('view' in value) ||
       (value.view !== 'grid' && value.view !== 'list') ||
-      !('sources' in value) ||
       !Array.isArray(value.sources) ||
       !value.sources.every(isSourceKind) ||
-      !('health' in value) ||
       !Array.isArray(value.health) ||
-      !value.health.every(isHealthFilter) ||
-      !('collection' in value)
+      !value.health.every(isHealthFilter)
     ) {
-      return structuredClone(DEFAULT_PREFERENCES);
+      return defaultPreferences();
     }
-    const collection = parseCollection(value.collection);
-    if (collection === undefined) return structuredClone(DEFAULT_PREFERENCES);
+    const collection = parseLegacyCollection(value.collection);
+    if (collection === undefined) return defaultPreferences();
+
+    const sources = [...new Set(value.sources)];
+    const source = sources.length === 1 ? sources[0] : null;
+    const scope: ScopeFilter =
+      collection.kind === 'favorites'
+        ? 'favorites'
+        : collection.kind === 'uncategorized'
+          ? 'untagged'
+          : 'all';
+    const selectedTagIds =
+      collection.kind === 'category' && collection.categoryId !== undefined
+        ? [collection.categoryId]
+        : [];
+
     return {
-      version: 1,
+      version: 2,
       view: value.view,
-      sources: [...new Set(value.sources)],
+      source,
       health: [...new Set(value.health)],
-      collection,
+      scope,
+      selectedTagIds,
     };
   } catch {
-    return structuredClone(DEFAULT_PREFERENCES);
+    return defaultPreferences();
   }
 };
 
@@ -256,9 +307,13 @@ export const loadPreferences = (
   storage: Pick<Storage, 'getItem'>,
 ): InventoryPreferences => {
   try {
-    return parsePreferences(storage.getItem(PREFERENCES_KEY));
+    const current = storage.getItem(PREFERENCES_KEY);
+    if (current !== null) return parseV2Preferences(current);
+
+    const legacy = storage.getItem(LEGACY_PREFERENCES_KEY);
+    return legacy === null ? defaultPreferences() : parseLegacyPreferences(legacy);
   } catch {
-    return structuredClone(DEFAULT_PREFERENCES);
+    return defaultPreferences();
   }
 };
 
