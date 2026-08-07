@@ -318,7 +318,7 @@ export const DetailPanel = ({
             ))}
             {visibleTags.length === 0 && (
               <p className="detail-tag-empty" role="status">
-                没有匹配的标签
+                {tags.length === 0 ? '还没有标签' : '没有匹配的标签'}
               </p>
             )}
           </div>

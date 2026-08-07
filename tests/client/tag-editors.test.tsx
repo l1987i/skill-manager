@@ -14,6 +14,11 @@ import { TagDialog } from '../../src/client/components/TagDialog.js';
 import type { SkillRecord, Tag } from '../../src/shared/types.js';
 
 const clientStyles = readFileSync('src/client/styles.css', 'utf8');
+const editorSources = [
+  readFileSync('src/client/components/DetailPanel.tsx', 'utf8'),
+  readFileSync('src/client/components/TagDialog.tsx', 'utf8'),
+  clientStyles,
+].join('\n');
 
 const makeTag = (id: string, name: string): Tag => ({
   id,
@@ -128,6 +133,32 @@ describe('DetailPanel tag editing', () => {
     expect(onDirtyChange).toHaveBeenCalledWith(true);
   });
 
+  it('distinguishes an empty tag inventory from a search with no matches', () => {
+    const { rerender } = render(
+      <DetailPanel
+        {...detailProps}
+        skill={makeSkill({ tagIds: ['unknown'] })}
+        tags={[]}
+      />,
+    );
+
+    const emptyInventory = screen.getByRole('group', { name: '选择标签' });
+    expect(within(emptyInventory).getByRole('status')).toHaveTextContent(
+      '还没有标签',
+    );
+    expect(emptyInventory).not.toHaveTextContent('没有匹配的标签');
+
+    rerender(<DetailPanel {...detailProps} />);
+    fireEvent.change(screen.getByRole('searchbox', { name: '搜索标签' }), {
+      target: { value: '不存在' },
+    });
+    const noMatches = screen.getByRole('group', { name: '选择标签' });
+    expect(within(noMatches).getByRole('status')).toHaveTextContent(
+      '没有匹配的标签',
+    );
+    expect(noMatches).not.toHaveTextContent('还没有标签');
+  });
+
   it('resets local edits when the skill or tag inventory changes and drops unknown tag ids on save', async () => {
     const onSave = vi.fn(async () => true);
     const { rerender } = render(
@@ -188,6 +219,48 @@ describe('DetailPanel tag editing', () => {
     for (const checkbox of screen.getAllByRole('checkbox')) {
       expect(checkbox).toBeDisabled();
     }
+  });
+
+  it('uses focusable native checkboxes without custom keyboard handling', () => {
+    render(<DetailPanel {...detailProps} />);
+
+    const checkbox = screen.getByRole('checkbox', { name: 'ＡＩ　工具' });
+    expect(checkbox).toHaveAttribute('type', 'checkbox');
+    checkbox.focus();
+    expect(checkbox).toHaveFocus();
+    fireEvent.click(checkbox);
+    expect(checkbox).toBeChecked();
+  });
+
+  it('keeps source paths and health labels visible in the detail view', () => {
+    const skill = makeSkill({
+      sources: [
+        {
+          kind: 'codex',
+          root: '/codex',
+          path: '/codex/healthy/SKILL.md',
+          healthy: true,
+          warnings: [],
+        },
+        {
+          kind: 'plugin',
+          root: '/plugins',
+          path: '/plugins/broken/SKILL.md',
+          healthy: false,
+          warnings: ['来源不可读'],
+        },
+      ],
+    });
+    render(<DetailPanel {...detailProps} skill={skill} />);
+
+    const detail = screen.getByRole('complementary', {
+      name: 'Skill One 详情',
+    });
+    expect(detail).toHaveTextContent('/codex/healthy/SKILL.md');
+    expect(detail).toHaveTextContent('/plugins/broken/SKILL.md');
+    expect(detail).toHaveTextContent('正常');
+    expect(detail).toHaveTextContent('异常');
+    expect(detail).toHaveTextContent('来源不可读');
   });
 
   it('preserves favorite, copy, modal focus, and focus trapping behavior', async () => {
@@ -289,6 +362,91 @@ describe('TagDialog', () => {
     expect(onReorder).toHaveBeenCalledWith(['ai', 'product', 'research']);
   });
 
+  it('preserves create and rename drafts after failure so each action can be retried', async () => {
+    const onCreate = vi
+      .fn()
+      .mockResolvedValueOnce(false)
+      .mockResolvedValueOnce(true);
+    const onRename = vi
+      .fn()
+      .mockResolvedValueOnce(false)
+      .mockResolvedValueOnce(true);
+    render(
+      <TagDialog
+        {...dialogProps}
+        onCreate={onCreate}
+        onRename={onRename}
+      />,
+    );
+
+    const newName = screen.getByRole('textbox', { name: '新标签名称' });
+    fireEvent.change(newName, { target: { value: '  可重试新建  ' } });
+    fireEvent.click(screen.getByRole('button', { name: '新建标签' }));
+    await waitFor(() => expect(onCreate).toHaveBeenCalledTimes(1));
+    expect(newName).toHaveValue('  可重试新建  ');
+    fireEvent.click(screen.getByRole('button', { name: '新建标签' }));
+    await waitFor(() => expect(onCreate).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(newName).toHaveValue(''));
+    expect(onCreate).toHaveBeenLastCalledWith('可重试新建');
+
+    fireEvent.click(screen.getByRole('button', { name: '编辑 产品 设计' }));
+    const editName = screen.getByRole('textbox', {
+      name: '标签名称 产品 设计',
+    });
+    fireEvent.change(editName, { target: { value: '  可重试重命名  ' } });
+    fireEvent.click(screen.getByRole('button', { name: '保存' }));
+    await waitFor(() => expect(onRename).toHaveBeenCalledTimes(1));
+    expect(editName).toHaveValue('  可重试重命名  ');
+    fireEvent.click(screen.getByRole('button', { name: '保存' }));
+    await waitFor(() => expect(onRename).toHaveBeenCalledTimes(2));
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('textbox', { name: '标签名称 产品 设计' }),
+      ).not.toBeInTheDocument(),
+    );
+    expect(onRename).toHaveBeenLastCalledWith('product', '可重试重命名');
+  });
+
+  it('keeps the controlled order and dialog open when reorder fails', async () => {
+    const onReorder = vi.fn(async () => false);
+    const onClose = vi.fn();
+    render(
+      <TagDialog
+        {...dialogProps}
+        onReorder={onReorder}
+        onClose={onClose}
+      />,
+    );
+
+    const list = screen.getByRole('list', { name: '标签顺序' });
+    const names = (): string[] =>
+      [...list.querySelectorAll('.tag-name')].map(
+        (element) => element.textContent ?? '',
+      );
+    expect(names()).toEqual(['产品 设计', 'ＡＩ　工具', '用户研究']);
+    fireEvent.click(screen.getByRole('button', { name: '下移 产品 设计' }));
+
+    await waitFor(() =>
+      expect(onReorder).toHaveBeenCalledWith(['ai', 'product', 'research']),
+    );
+    expect(names()).toEqual(['产品 设计', 'ＡＩ　工具', '用户研究']);
+    expect(screen.getByRole('dialog', { name: '管理标签' })).toBeInTheDocument();
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it('supports an empty controlled tag inventory with the create form available', () => {
+    render(<TagDialog {...dialogProps} tags={[]} skillCounts={{}} />);
+
+    expect(
+      within(screen.getByRole('list', { name: '标签顺序' })).queryAllByRole(
+        'listitem',
+      ),
+    ).toHaveLength(0);
+    expect(screen.getByRole('textbox', { name: '新标签名称' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: '新建标签' })).toBeDisabled();
+    expect(screen.queryByRole('button', { name: /^删除 /u })).not.toBeInTheDocument();
+  });
+
   it('uses exact delete impact text and keeps confirmation open after failure', async () => {
     const onDelete = vi.fn(async () => false);
     const onClose = vi.fn();
@@ -308,6 +466,72 @@ describe('TagDialog', () => {
     fireEvent.keyDown(document, { key: 'Escape' });
     fireEvent.click(screen.getByRole('dialog').parentElement!);
     expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it('locks every other mutation during delete confirmation and busy state, then restores controls after cancel', () => {
+    const onCreate = vi.fn(async () => true);
+    const onRename = vi.fn(async () => true);
+    const onReorder = vi.fn(async () => true);
+    const { rerender } = render(
+      <TagDialog
+        {...dialogProps}
+        onCreate={onCreate}
+        onRename={onRename}
+        onReorder={onReorder}
+      />,
+    );
+
+    const newName = screen.getByRole('textbox', { name: '新标签名称' });
+    fireEvent.change(newName, { target: { value: '待新建' } });
+    fireEvent.click(screen.getByRole('button', { name: '编辑 产品 设计' }));
+    const editName = screen.getByRole('textbox', {
+      name: '标签名称 产品 设计',
+    });
+    fireEvent.change(editName, { target: { value: '待重命名' } });
+    fireEvent.click(screen.getByRole('button', { name: '删除 ＡＩ　工具' }));
+
+    const rename = screen.getByRole('button', { name: '保存' });
+    const reorder = screen.getByRole('button', { name: '下移 ＡＩ　工具' });
+    const create = screen.getByRole('button', { name: '新建标签' });
+    for (const control of [editName, newName, rename, reorder, create]) {
+      expect(control).toBeDisabled();
+    }
+    fireEvent.click(rename);
+    fireEvent.click(reorder);
+    fireEvent.click(create);
+    expect(onRename).not.toHaveBeenCalled();
+    expect(onReorder).not.toHaveBeenCalled();
+    expect(onCreate).not.toHaveBeenCalled();
+
+    const confirmation = screen
+      .getByRole('button', { name: '确认删除 ＡＩ　工具' })
+      .closest<HTMLElement>('.delete-confirmation')!;
+    expect(confirmation).toHaveTextContent(
+      /删除“ＡＩ\s+工具”后，1 个技能将移除此标签。/u,
+    );
+    fireEvent.click(within(confirmation).getByRole('button', { name: '取消' }));
+    for (const control of [editName, newName, rename, reorder, create]) {
+      expect(control).toBeEnabled();
+    }
+
+    rerender(
+      <TagDialog
+        {...dialogProps}
+        busy={true}
+        onCreate={onCreate}
+        onRename={onRename}
+        onReorder={onReorder}
+      />,
+    );
+    for (const control of [editName, newName, rename, reorder, create]) {
+      expect(control).toBeDisabled();
+    }
+    fireEvent.click(rename);
+    fireEvent.click(reorder);
+    fireEvent.click(create);
+    expect(onRename).not.toHaveBeenCalled();
+    expect(onReorder).not.toHaveBeenCalled();
+    expect(onCreate).not.toHaveBeenCalled();
   });
 
   it('closes successful delete confirmation and exposes a dynamic confirm name', async () => {
@@ -367,6 +591,7 @@ describe('TagDialog', () => {
     expect(clientStyles).toContain('.tag-dialog');
     expect(clientStyles).toContain('.tag-list');
     expect(clientStyles).toContain('.new-tag-form');
-    expect(clientStyles).not.toMatch(/category-dialog|category-list|new-category-form/u);
+    expect(clientStyles).toContain('.manage-tags-button');
+    expect(editorSources).not.toMatch(/Category|category|categories|分类/u);
   });
 });

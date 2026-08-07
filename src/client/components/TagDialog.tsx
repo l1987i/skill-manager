@@ -35,6 +35,7 @@ export const TagDialog = ({
   const [editName, setEditName] = useState('');
   const [deleteId, setDeleteId] = useState<string | null>(null);
   const deleteTag = tags.find((tag) => tag.id === deleteId) ?? null;
+  const mutationsLocked = busy || deleteId !== null;
 
   useEffect(() => {
     dialogRef.current?.querySelector<HTMLElement>(focusableSelector)?.focus();
@@ -67,6 +68,7 @@ export const TagDialog = ({
   };
 
   const reorder = (index: number, offset: -1 | 1): void => {
+    if (mutationsLocked) return;
     const orderedTagIds = tags.map(({ id }) => id);
     const destination = index + offset;
     [orderedTagIds[index], orderedTagIds[destination]] = [
@@ -100,7 +102,7 @@ export const TagDialog = ({
             type="button"
             aria-label="关闭标签管理"
             title="关闭"
-            disabled={busy || deleteId !== null}
+            disabled={mutationsLocked}
             onClick={onClose}
           >
             <X aria-hidden="true" size={18} />
@@ -142,12 +144,13 @@ export const TagDialog = ({
                   <input
                     aria-label={`标签名称 ${tag.name}`}
                     value={editName}
+                    disabled={mutationsLocked}
                     onChange={(event) => setEditName(event.target.value)}
                     autoFocus
                   />
                   <button
                     type="button"
-                    disabled={busy || editName.trim().length === 0}
+                    disabled={mutationsLocked || editName.trim().length === 0}
                     onClick={() => {
                       void onRename(tag.id, editName.trim()).then((success) => {
                         if (success) setEditingId(null);
@@ -158,7 +161,7 @@ export const TagDialog = ({
                   </button>
                   <button
                     type="button"
-                    disabled={busy}
+                    disabled={mutationsLocked}
                     onClick={() => setEditingId(null)}
                   >
                     取消
@@ -175,7 +178,7 @@ export const TagDialog = ({
                     type="button"
                     aria-label={`上移 ${tag.name}`}
                     title="上移"
-                    disabled={busy || index === 0}
+                    disabled={mutationsLocked || index === 0}
                     onClick={() => reorder(index, -1)}
                   >
                     <ArrowUp aria-hidden="true" size={16} />
@@ -185,7 +188,7 @@ export const TagDialog = ({
                     type="button"
                     aria-label={`下移 ${tag.name}`}
                     title="下移"
-                    disabled={busy || index === tags.length - 1}
+                    disabled={mutationsLocked || index === tags.length - 1}
                     onClick={() => reorder(index, 1)}
                   >
                     <ArrowDown aria-hidden="true" size={16} />
@@ -195,7 +198,7 @@ export const TagDialog = ({
                     type="button"
                     aria-label={`编辑 ${tag.name}`}
                     title="编辑"
-                    disabled={busy || deleteId !== null}
+                    disabled={mutationsLocked}
                     onClick={() => {
                       setEditingId(tag.id);
                       setEditName(tag.name);
@@ -208,7 +211,7 @@ export const TagDialog = ({
                     type="button"
                     aria-label={`删除 ${tag.name}`}
                     title="删除"
-                    disabled={busy || deleteId !== null}
+                    disabled={mutationsLocked}
                     onClick={() => setDeleteId(tag.id)}
                   >
                     <Trash2 aria-hidden="true" size={16} />
@@ -223,7 +226,7 @@ export const TagDialog = ({
           onSubmit={(event) => {
             event.preventDefault();
             const name = newName.trim();
-            if (name.length === 0) return;
+            if (mutationsLocked || name.length === 0) return;
             void onCreate(name).then((success) => {
               if (success) setNewName('');
             });
@@ -232,11 +235,12 @@ export const TagDialog = ({
           <input
             aria-label="新标签名称"
             value={newName}
+            disabled={mutationsLocked}
             onChange={(event) => setNewName(event.target.value)}
           />
           <button
             type="submit"
-            disabled={busy || newName.trim().length === 0}
+            disabled={mutationsLocked || newName.trim().length === 0}
           >
             新建标签
           </button>

@@ -98,7 +98,7 @@ textarea:focus-visible {
   min-width: 0;
 }
 
-.manage-categories-button,
+.manage-tags-button,
 .favorite-button {
   display: inline-flex;
   align-items: center;
