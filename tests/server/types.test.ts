@@ -1,4 +1,12 @@
 import { spawnSync } from 'node:child_process';
+import {
+  mkdtempSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
+import { createRequire } from 'node:module';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 import { describe, expect, it } from 'vitest';
 
@@ -43,18 +51,6 @@ import type {
   UpdateCategoryResponse,
 } from '../../src/shared/types.js';
 
-type RemovedCategoryContracts = [
-  Category,
-  CreateCategoryRequest,
-  CreateCategoryResponse,
-  DeleteCategoryRequest,
-  DeleteCategoryResponse,
-  ReorderCategoriesRequest,
-  ReorderCategoriesResponse,
-  UpdateCategoryRequest,
-  UpdateCategoryResponse,
-];
-
 type IsExact<Actual, Expected> =
   (<Value>() => Value extends Actual ? 1 : 2) extends <Value>() =>
     Value extends Expected ? 1 : 2
@@ -63,9 +59,7 @@ type IsExact<Actual, Expected> =
       ? true
       : false
     : false;
-
-type UserDataTags = UserData['tags'];
-type DisabledRuleKeys = UserData['disabledRuleKeys'];
+type Assert<Condition extends true> = Condition;
 
 type ExpectedSkillRecord = {
   id: string;
@@ -127,102 +121,162 @@ type ExpectedDeleteTagResponse = {
   updatedSkillIds: string[];
 };
 
-type ContractKeyChecks = [
-  IsExact<keyof SkillRecord, keyof ExpectedSkillRecord>,
-  IsExact<keyof Tag, keyof ExpectedTag>,
-  IsExact<keyof UserSkillState, keyof ExpectedUserSkillState>,
-  IsExact<keyof UserData, keyof ExpectedUserData>,
-  IsExact<keyof InventoryResponse, keyof ExpectedInventoryResponse>,
-  IsExact<
-    keyof UpdateSkillStateRequest,
-    keyof ExpectedUpdateSkillStateRequest
-  >,
-  IsExact<keyof CreateTagRequest, keyof ExpectedCreateTagRequest>,
-  IsExact<keyof CreateTagResponse, keyof ExpectedCreateTagResponse>,
-  IsExact<keyof UpdateTagRequest, keyof ExpectedUpdateTagRequest>,
-  IsExact<keyof UpdateTagResponse, keyof ExpectedUpdateTagResponse>,
-  IsExact<keyof ReorderTagsRequest, keyof ExpectedReorderTagsRequest>,
-  IsExact<keyof ReorderTagsResponse, keyof ExpectedReorderTagsResponse>,
-  IsExact<keyof DeleteTagRequest, keyof ExpectedDeleteTagRequest>,
-  IsExact<keyof DeleteTagResponse, keyof ExpectedDeleteTagResponse>,
+type SkillRecordContract = [
+  Assert<IsExact<keyof SkillRecord, keyof ExpectedSkillRecord>>,
+  Assert<IsExact<SkillRecord, ExpectedSkillRecord>>,
 ];
-type ContractTypeChecks = [
-  IsExact<SkillRecord, ExpectedSkillRecord>,
-  IsExact<Tag, ExpectedTag>,
-  IsExact<UserSkillState, ExpectedUserSkillState>,
-  IsExact<UserData, ExpectedUserData>,
-  IsExact<InventoryResponse, ExpectedInventoryResponse>,
-  IsExact<UpdateSkillStateRequest, ExpectedUpdateSkillStateRequest>,
-  IsExact<CreateTagRequest, ExpectedCreateTagRequest>,
-  IsExact<CreateTagResponse, ExpectedCreateTagResponse>,
-  IsExact<UpdateTagRequest, ExpectedUpdateTagRequest>,
-  IsExact<UpdateTagResponse, ExpectedUpdateTagResponse>,
-  IsExact<ReorderTagsRequest, ExpectedReorderTagsRequest>,
-  IsExact<ReorderTagsResponse, ExpectedReorderTagsResponse>,
-  IsExact<DeleteTagRequest, ExpectedDeleteTagRequest>,
-  IsExact<DeleteTagResponse, ExpectedDeleteTagResponse>,
+type TagContract = [
+  Assert<IsExact<keyof Tag, keyof ExpectedTag>>,
+  Assert<IsExact<Tag, ExpectedTag>>,
+];
+type UserSkillStateContract = [
+  Assert<IsExact<keyof UserSkillState, keyof ExpectedUserSkillState>>,
+  Assert<IsExact<UserSkillState, ExpectedUserSkillState>>,
+];
+type UserDataContract = [
+  Assert<IsExact<keyof UserData, keyof ExpectedUserData>>,
+  Assert<IsExact<UserData, ExpectedUserData>>,
+];
+type InventoryResponseContract = [
+  Assert<IsExact<keyof InventoryResponse, keyof ExpectedInventoryResponse>>,
+  Assert<IsExact<InventoryResponse, ExpectedInventoryResponse>>,
+];
+type UpdateSkillStateRequestContract = [
+  Assert<
+    IsExact<
+      keyof UpdateSkillStateRequest,
+      keyof ExpectedUpdateSkillStateRequest
+    >
+  >,
+  Assert<
+    IsExact<UpdateSkillStateRequest, ExpectedUpdateSkillStateRequest>
+  >,
+];
+type CreateTagRequestContract = [
+  Assert<IsExact<keyof CreateTagRequest, keyof ExpectedCreateTagRequest>>,
+  Assert<IsExact<CreateTagRequest, ExpectedCreateTagRequest>>,
+];
+type CreateTagResponseContract = [
+  Assert<IsExact<keyof CreateTagResponse, keyof ExpectedCreateTagResponse>>,
+  Assert<IsExact<CreateTagResponse, ExpectedCreateTagResponse>>,
+];
+type UpdateTagRequestContract = [
+  Assert<IsExact<keyof UpdateTagRequest, keyof ExpectedUpdateTagRequest>>,
+  Assert<IsExact<UpdateTagRequest, ExpectedUpdateTagRequest>>,
+];
+type UpdateTagResponseContract = [
+  Assert<IsExact<keyof UpdateTagResponse, keyof ExpectedUpdateTagResponse>>,
+  Assert<IsExact<UpdateTagResponse, ExpectedUpdateTagResponse>>,
+];
+type ReorderTagsRequestContract = [
+  Assert<IsExact<keyof ReorderTagsRequest, keyof ExpectedReorderTagsRequest>>,
+  Assert<IsExact<ReorderTagsRequest, ExpectedReorderTagsRequest>>,
+];
+type ReorderTagsResponseContract = [
+  Assert<IsExact<keyof ReorderTagsResponse, keyof ExpectedReorderTagsResponse>>,
+  Assert<IsExact<ReorderTagsResponse, ExpectedReorderTagsResponse>>,
+];
+type DeleteTagRequestContract = [
+  Assert<IsExact<keyof DeleteTagRequest, keyof ExpectedDeleteTagRequest>>,
+  Assert<IsExact<DeleteTagRequest, ExpectedDeleteTagRequest>>,
+];
+type DeleteTagResponseContract = [
+  Assert<IsExact<keyof DeleteTagResponse, keyof ExpectedDeleteTagResponse>>,
+  Assert<IsExact<DeleteTagResponse, ExpectedDeleteTagResponse>>,
+];
+type RemovedCategoryContracts = [
+  Category,
+  CreateCategoryRequest,
+  CreateCategoryResponse,
+  DeleteCategoryRequest,
+  DeleteCategoryResponse,
+  ReorderCategoriesRequest,
+  ReorderCategoriesResponse,
+  UpdateCategoryRequest,
+  UpdateCategoryResponse,
 ];
 
-const contractKeyChecks: ContractKeyChecks = [
-  true,
-  true,
-  true,
-  true,
-  true,
-  true,
-  true,
-  true,
-  true,
-  true,
-  true,
-  true,
-  true,
-  true,
+type ContractAssertions = [
+  SkillRecordContract,
+  TagContract,
+  UserSkillStateContract,
+  UserDataContract,
+  InventoryResponseContract,
+  UpdateSkillStateRequestContract,
+  CreateTagRequestContract,
+  CreateTagResponseContract,
+  UpdateTagRequestContract,
+  UpdateTagResponseContract,
+  ReorderTagsRequestContract,
+  ReorderTagsResponseContract,
+  DeleteTagRequestContract,
+  DeleteTagResponseContract,
+  RemovedCategoryContracts,
 ];
-const contractTypeChecks: ContractTypeChecks = [
-  true,
-  true,
-  true,
-  true,
-  true,
-  true,
-  true,
-  true,
-  true,
-  true,
-  true,
-  true,
-  true,
-  true,
-];
-const removedCategoryContracts: RemovedCategoryContracts | null = null;
+
+const testFilePath = fileURLToPath(import.meta.url);
+const projectRoot = path.resolve(path.dirname(testFilePath), '../..');
+const typescriptCompilerPath = createRequire(import.meta.url).resolve(
+  'typescript/bin/tsc',
+);
+
+const runIsolatedContractTypecheck = (): {
+  showConfig: ReturnType<typeof spawnSync>;
+  typecheck: ReturnType<typeof spawnSync>;
+} => {
+  const temporaryDirectory = mkdtempSync(
+    path.join(projectRoot, '.contract-typecheck-'),
+  );
+  const configPath = path.join(temporaryDirectory, 'tsconfig.json');
+  writeFileSync(
+    configPath,
+    JSON.stringify({
+      extends: path.join(projectRoot, 'tsconfig.json'),
+      compilerOptions: {
+        noEmit: true,
+        outDir: path.join(temporaryDirectory, 'dist'),
+      },
+      files: [testFilePath],
+      include: [],
+    }),
+  );
+
+  try {
+    const showConfig = spawnSync(
+      process.execPath,
+      [typescriptCompilerPath, '--showConfig', '--project', configPath],
+      { encoding: 'utf8' },
+    );
+    const typecheck = spawnSync(
+      process.execPath,
+      [typescriptCompilerPath, '--project', configPath],
+      { encoding: 'utf8' },
+    );
+    return { showConfig, typecheck };
+  } finally {
+    rmSync(temporaryDirectory, { recursive: true, force: true });
+  }
+};
 
 describe('shared contracts', () => {
   it('represents the v2 multi-tag data contract', () => {
-    const typecheck = spawnSync(
-      process.execPath,
-      [
-        'node_modules/typescript/bin/tsc',
-        '--noEmit',
-        '--strict',
-        '--skipLibCheck',
-        '--target',
-        'ES2022',
-        '--module',
-        'ESNext',
-        '--moduleResolution',
-        'Bundler',
-        'tests/server/types.test.ts',
-      ],
-      { cwd: process.cwd(), encoding: 'utf8' },
-    );
+    const { showConfig, typecheck } = runIsolatedContractTypecheck();
 
-    expect(typecheck.stdout + typecheck.stderr).toBe('');
+    expect(showConfig.status).toBe(0);
+    expect(showConfig.stderr).toBe('');
+    const resolvedConfig = JSON.parse(showConfig.stdout.toString()) as {
+      compilerOptions: Record<string, unknown>;
+    };
+    expect(resolvedConfig.compilerOptions).toMatchObject({
+      exactOptionalPropertyTypes: true,
+      isolatedModules: true,
+      noUncheckedIndexedAccess: true,
+      strict: true,
+    });
+    expect(typecheck.stdout.toString() + typecheck.stderr.toString()).toBe('');
     expect(typecheck.status).toBe(0);
 
     const now = '2026-08-06T12:00:00.000Z';
-    const versionIsExactlyTwo: IsExact<UserData['version'], 2> = true;
-    const disabledRuleKeys: DisabledRuleKeys = [];
     const tag: Tag = {
       id: 'builtin:product-design',
       name: '产品设计',
@@ -235,10 +289,7 @@ describe('shared contracts', () => {
       canonicalName: 'skill-creator',
       title: 'Skill Creator',
       description: 'Creates reusable Codex skills.',
-      prompt: {
-        text: 'Create a reusable skill.',
-        generated: false,
-      },
+      prompt: { text: 'Create a reusable skill.', generated: false },
       sources: [
         {
           kind: 'codex',
@@ -253,7 +304,6 @@ describe('shared contracts', () => {
       note: '',
       warnings: [],
     };
-    const tags: UserDataTags = [tag];
     const userSkillState: UserSkillState = {
       skillId: skill.id,
       favorite: skill.favorite,
@@ -267,31 +317,26 @@ describe('shared contracts', () => {
     };
     const userData: UserData = {
       version: 2,
-      tags,
-      disabledRuleKeys,
+      tags: [tag],
+      disabledRuleKeys: [],
       skills: { [skill.id]: userSkillState },
       updatedAt: now,
     };
     const inventory: InventoryResponse = {
       skills: [skill],
-      tags,
-      scan: {
-        scannedAt: now,
-        roots: [],
-        skills: [skill],
-        warnings: [],
-      },
+      tags: [tag],
+      scan: { scannedAt: now, roots: [], skills: [skill], warnings: [] },
       updatedAt: now,
     };
     const updateSkillRequest: UpdateSkillStateRequest = {
       tagIds: skill.tagIds,
     };
-    const createTagRequest: CreateTagRequest = { name: '产品设计' };
+    const createTagRequest: CreateTagRequest = { name: tag.name };
     const createTagResponse: CreateTagResponse = { tag };
     const updateTagRequest: UpdateTagRequest = { name: '产品与设计' };
     const updateTagResponse: UpdateTagResponse = { tag };
     const reorderTagsRequest: ReorderTagsRequest = {
-      orderedTagIds: [tag.id, 'custom:frequent'],
+      orderedTagIds: skill.tagIds,
     };
     const reorderTagsResponse: ReorderTagsResponse = { tags: [tag] };
     const deleteTagRequest: DeleteTagRequest = { confirm: true };
@@ -300,31 +345,26 @@ describe('shared contracts', () => {
       updatedSkillIds: [skill.id],
     };
 
-    expect(skill.tagIds).toHaveLength(2);
-    expect(versionIsExactlyTwo).toBe(true);
-    expect(userData.version).toBe(2);
-    expect(contractKeyChecks).toEqual(Array(14).fill(true));
-    expect(contractTypeChecks).toEqual(Array(14).fill(true));
-    expect(removedCategoryContracts).toBeNull();
-    expect(Object.keys(inventory)).toEqual([
-      'skills',
-      'tags',
-      'scan',
-      'updatedAt',
-    ]);
+    expect({
+      version: userData.version,
+      skillTagIds: skill.tagIds,
+      inventoryTagIds: inventory.tags.map(({ id }) => id),
+      updatedTagIds: updateSkillRequest.tagIds,
+      create: [createTagRequest.name, createTagResponse.tag.id],
+      update: [updateTagRequest.name, updateTagResponse.tag.id],
+      reorder: [reorderTagsRequest.orderedTagIds, reorderTagsResponse.tags],
+      delete: [deleteTagRequest.confirm, deleteTagResponse.deletedTagId],
+    }).toEqual({
+      version: 2,
+      skillTagIds: [tag.id, 'custom:frequent'],
+      inventoryTagIds: [tag.id],
+      updatedTagIds: [tag.id, 'custom:frequent'],
+      create: [tag.name, tag.id],
+      update: ['产品与设计', tag.id],
+      reorder: [[tag.id, 'custom:frequent'], [tag]],
+      delete: [true, tag.id],
+    });
     expect(inventory).not.toHaveProperty('categories');
-    expect(Object.keys(updateSkillRequest)).toEqual(['tagIds']);
     expect(updateSkillRequest).not.toHaveProperty('categoryId');
-    expect(Object.keys(createTagRequest)).toEqual(['name']);
-    expect(Object.keys(createTagResponse)).toEqual(['tag']);
-    expect(Object.keys(updateTagRequest)).toEqual(['name']);
-    expect(Object.keys(updateTagResponse)).toEqual(['tag']);
-    expect(Object.keys(reorderTagsRequest)).toEqual(['orderedTagIds']);
-    expect(Object.keys(reorderTagsResponse)).toEqual(['tags']);
-    expect(Object.keys(deleteTagRequest)).toEqual(['confirm']);
-    expect(Object.keys(deleteTagResponse)).toEqual([
-      'deletedTagId',
-      'updatedSkillIds',
-    ]);
   });
 });

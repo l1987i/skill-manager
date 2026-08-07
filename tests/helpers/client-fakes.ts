@@ -3,6 +3,7 @@ import { vi } from 'vitest';
 import type { SkillManagerApi } from '../../src/client/api.js';
 import type {
   CreateTagResponse,
+  DeleteTagRequest,
   DeleteTagResponse,
   InventoryResponse,
   ReorderTagsResponse,
@@ -125,7 +126,13 @@ export const makeClientInventory = (
   };
 };
 
-export interface FakeSkillManagerApi {
+type CurrentSkillManagerApiCore = Pick<
+  SkillManagerApi,
+  'getInventory' | 'rescan' | 'updateSkill'
+>;
+
+// Task 4 will bind tag mutations to SkillManagerApi after the real API migrates.
+export interface FakeSkillManagerApi extends CurrentSkillManagerApiCore {
   getInventory: ReturnType<typeof vi.fn<SkillManagerApi['getInventory']>>;
   rescan: ReturnType<typeof vi.fn<SkillManagerApi['rescan']>>;
   updateSkill: ReturnType<typeof vi.fn<SkillManagerApi['updateSkill']>>;
@@ -139,7 +146,9 @@ export interface FakeSkillManagerApi {
     typeof vi.fn<(orderedTagIds: string[]) => Promise<ReorderTagsResponse>>
   >;
   deleteTag: ReturnType<
-    typeof vi.fn<(id: string) => Promise<DeleteTagResponse>>
+    typeof vi.fn<
+      (id: string, request: DeleteTagRequest) => Promise<DeleteTagResponse>
+    >
   >;
   inventory: () => InventoryResponse;
 }
@@ -174,13 +183,14 @@ export const createFakeApi = (
         const existing = current.skills.find((skill) => skill.id === id);
         if (existing === undefined) throw new Error('Skill not found');
         const skill = { ...existing, ...patch };
+        if (patch.tagIds !== undefined) skill.tagIds = [...patch.tagIds];
         replaceSkill(skill);
         return {
           skill: structuredClone(skill),
           userState: {
             skillId: id,
             favorite: skill.favorite,
-            tagIds: skill.tagIds,
+            tagIds: [...skill.tagIds],
             tagsInitialized: true,
             note: skill.note,
             updatedAt: current.updatedAt,
@@ -223,7 +233,13 @@ export const createFakeApi = (
       },
     ),
     deleteTag: vi.fn(
-      async (id: string): Promise<DeleteTagResponse> => {
+      async (
+        id: string,
+        request: DeleteTagRequest,
+      ): Promise<DeleteTagResponse> => {
+        if (request.confirm !== true) {
+          throw new Error('Tag deletion requires confirmation');
+        }
         const updatedSkillIds = current.skills
           .filter((skill) => skill.tagIds.includes(id))
           .map((skill) => skill.id);
