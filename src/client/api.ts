@@ -1,11 +1,12 @@
 import type {
-  CreateCategoryResponse,
-  DeleteCategoryResponse,
+  CreateTagResponse,
+  DeleteTagRequest,
+  DeleteTagResponse,
   InventoryResponse,
   MutationErrorResponse,
-  ReorderCategoriesResponse,
+  ReorderTagsResponse,
   RescanResponse,
-  UpdateCategoryResponse,
+  UpdateTagResponse,
   UpdateSkillStateRequest,
   UpdateSkillStateResponse,
 } from '../shared/types.js';
@@ -17,15 +18,13 @@ export interface SkillManagerApi {
     id: string,
     patch: UpdateSkillStateRequest,
   ): Promise<UpdateSkillStateResponse>;
-  createCategory(name: string): Promise<CreateCategoryResponse>;
-  renameCategory(id: string, name: string): Promise<UpdateCategoryResponse>;
-  reorderCategories(
-    orderedCategoryIds: string[],
-  ): Promise<ReorderCategoriesResponse>;
-  deleteCategory(
+  createTag(name: string): Promise<CreateTagResponse>;
+  renameTag(id: string, name: string): Promise<UpdateTagResponse>;
+  reorderTags(orderedTagIds: string[]): Promise<ReorderTagsResponse>;
+  deleteTag(
     id: string,
-    request: { confirm: true },
-  ): Promise<DeleteCategoryResponse>;
+    request: DeleteTagRequest,
+  ): Promise<DeleteTagResponse>;
 }
 
 export class ApiError extends Error {
@@ -124,24 +123,24 @@ export const createBrowserApi = (
         patch,
       );
     },
-    async createCategory(name) {
-      return mutate<CreateCategoryResponse>('/api/categories', 'POST', { name });
+    async createTag(name) {
+      return mutate<CreateTagResponse>('/api/tags', 'POST', { name });
     },
-    async renameCategory(id, name) {
-      return mutate<UpdateCategoryResponse>(
-        `/api/categories/${encodeURIComponent(id)}`,
+    async renameTag(id, name) {
+      return mutate<UpdateTagResponse>(
+        `/api/tags/${encodeURIComponent(id)}`,
         'PATCH',
         { name },
       );
     },
-    async reorderCategories(orderedCategoryIds) {
-      return mutate<ReorderCategoriesResponse>('/api/categories/order', 'PUT', {
-        orderedCategoryIds,
+    async reorderTags(orderedTagIds) {
+      return mutate<ReorderTagsResponse>('/api/tags/order', 'PUT', {
+        orderedTagIds,
       });
     },
-    async deleteCategory(id, request) {
-      return mutate<DeleteCategoryResponse>(
-        `/api/categories/${encodeURIComponent(id)}`,
+    async deleteTag(id, request) {
+      return mutate<DeleteTagResponse>(
+        `/api/tags/${encodeURIComponent(id)}`,
         'DELETE',
         request,
       );

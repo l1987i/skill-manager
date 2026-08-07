@@ -106,21 +106,21 @@ const validSkillPatch = (
 ): value is UpdateSkillStateRequest => {
   if (
     !isObject(value) ||
-    !hasExactKeys(value, ['favorite', 'categoryId', 'note'], 1)
+    !hasExactKeys(value, ['favorite', 'tagIds', 'note'], 1)
   ) {
     return false;
   }
   return (
     (value.favorite === undefined || typeof value.favorite === 'boolean') &&
-    (value.categoryId === undefined ||
-      value.categoryId === null ||
-      (typeof value.categoryId === 'string' &&
-        value.categoryId.trim().length > 0)) &&
+    (value.tagIds === undefined ||
+      (Array.isArray(value.tagIds) &&
+        value.tagIds.every((id) => typeof id === 'string') &&
+        new Set(value.tagIds).size === value.tagIds.length)) &&
     (value.note === undefined || typeof value.note === 'string')
   );
 };
 
-const validCategoryNameBody = (
+const validTagNameBody = (
   value: unknown,
 ): value is { name: string } =>
   isObject(value) &&
@@ -128,13 +128,13 @@ const validCategoryNameBody = (
   typeof value.name === 'string' &&
   value.name.trim().length > 0;
 
-const validCategoryOrderBody = (
+const validTagOrderBody = (
   value: unknown,
-): value is { orderedCategoryIds: string[] } =>
+): value is { orderedTagIds: string[] } =>
   isObject(value) &&
-  hasExactKeys(value, ['orderedCategoryIds']) &&
-  Array.isArray(value.orderedCategoryIds) &&
-  value.orderedCategoryIds.every(
+  hasExactKeys(value, ['orderedTagIds']) &&
+  Array.isArray(value.orderedTagIds) &&
+  value.orderedTagIds.every(
     (id) => typeof id === 'string' && id.trim().length > 0,
   );
 
@@ -234,13 +234,13 @@ const mergeInventory = (
       : {
           ...structuredClone(skill),
           favorite: state.favorite,
-          categoryId: state.categoryId,
+          tagIds: [...state.tagIds],
           note: state.note,
         };
   });
   return {
     skills,
-    categories: structuredClone(userData.categories),
+    tags: structuredClone(userData.tags),
     scan: { ...structuredClone(snapshot), skills: structuredClone(skills) },
     updatedAt: userData.updatedAt,
   };
@@ -346,9 +346,7 @@ export const createApp = (deps: AppDependencies): express.Express => {
       ) {
         throw new ScanFailure();
       }
-      const userData = await deps.store.reconcileSeenSkills(
-        scanned.skills.map(({ id }) => id),
-      );
+      const userData = await deps.store.reconcileSeenSkills(scanned.skills);
       snapshot = scanned;
       return mergeInventory(scanned, userData);
     })();
@@ -425,50 +423,48 @@ export const createApp = (deps: AppDependencies): express.Express => {
       const skill: SkillRecord = {
         ...discovered,
         favorite: userState.favorite,
-        categoryId: userState.categoryId,
+        tagIds: [...userState.tagIds],
         note: userState.note,
       };
       response.json({ skill, userState });
     },
   );
 
-  app.post('/api/categories', async (request, response) => {
-    if (!validCategoryNameBody(request.body)) {
+  app.post('/api/tags', async (request, response) => {
+    if (!validTagNameBody(request.body)) {
       sendInvalidInput(response);
       return;
     }
-    const category = await deps.store.createCategory(request.body.name);
-    response.status(201).json({ category });
+    const tag = await deps.store.createTag(request.body.name);
+    response.status(201).json({ tag });
   });
 
   app.patch(
-    '/api/categories/:id',
+    '/api/tags/:id',
     async (request: Request<{ id: string }>, response) => {
-      if (!validCategoryNameBody(request.body)) {
+      if (!validTagNameBody(request.body)) {
         sendInvalidInput(response);
         return;
       }
-      const category = await deps.store.renameCategory(
+      const tag = await deps.store.renameTag(
         request.params.id,
         request.body.name,
       );
-      response.json({ category });
+      response.json({ tag });
     },
   );
 
-  app.put('/api/categories/order', async (request, response) => {
-    if (!validCategoryOrderBody(request.body)) {
+  app.put('/api/tags/order', async (request, response) => {
+    if (!validTagOrderBody(request.body)) {
       sendInvalidInput(response);
       return;
     }
-    const categories = await deps.store.reorderCategories(
-      request.body.orderedCategoryIds,
-    );
-    response.json({ categories });
+    const tags = await deps.store.reorderTags(request.body.orderedTagIds);
+    response.json({ tags });
   });
 
   app.delete(
-    '/api/categories/:id',
+    '/api/tags/:id',
     async (request: Request<{ id: string }>, response) => {
       if (
         !isObject(request.body) ||
@@ -480,16 +476,16 @@ export const createApp = (deps: AppDependencies): express.Express => {
           .json(
             errorBody(
               'CONFIRMATION_REQUIRED',
-              '删除分类前需要明确确认。',
+              '删除标签前需要明确确认。',
             ),
           );
         return;
       }
-      const updatedSkillIds = await deps.store.deleteCategory(
+      const updatedSkillIds = await deps.store.deleteTag(
         request.params.id,
       );
       response.json({
-        deletedCategoryId: request.params.id,
+        deletedTagId: request.params.id,
         updatedSkillIds,
       });
     },
@@ -556,7 +552,7 @@ export const createApp = (deps: AppDependencies): express.Express => {
       if (error.code === 'NOT_FOUND') {
         response
           .status(404)
-          .json(errorBody('CATEGORY_NOT_FOUND', '未找到指定的分类。'));
+          .json(errorBody('TAG_NOT_FOUND', '未找到指定的标签。'));
         return;
       }
       if (error.code === 'VALIDATION_ERROR') {

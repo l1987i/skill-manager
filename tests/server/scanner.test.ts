@@ -28,7 +28,7 @@ describe('scanRoots', () => {
       id: 'shared-skill',
       canonicalName: 'Shared Skill',
       favorite: false,
-      categoryId: null,
+      tagIds: [],
       note: '',
     });
     expect(snapshot.skills[0]?.sources.map((source) => source.kind)).toEqual([

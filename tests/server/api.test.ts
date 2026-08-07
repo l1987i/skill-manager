@@ -389,7 +389,7 @@ describe('skill manager scan composition', () => {
 
   it('scans once for initial inventory and merges saved user state', async () => {
     const store = await createTestStore();
-    await store.reconcileSeenSkills(['skill-one']);
+    await store.reconcileSeenSkills(makeSnapshot().skills);
     await store.updateSkill('skill-one', {
       favorite: true,
       note: 'saved note',
@@ -410,8 +410,47 @@ describe('skill manager scan composition', () => {
       favorite: true,
       note: 'saved note',
     });
+    expect(first.body.skills[0].tagIds).toHaveLength(2);
+    expect(first.body.skills[0].tagIds.length).toBeLessThanOrEqual(4);
+    expect(first.body.scan.skills[0].tagIds).toEqual(
+      first.body.skills[0].tagIds,
+    );
+    expect(first.body.tags.length).toBeGreaterThan(0);
+    expect(first.body).not.toHaveProperty('categories');
+    expect(first.body.skills[0]).not.toHaveProperty('categoryId');
     expect(second.status).toBe(200);
     expect(scan).toHaveBeenCalledTimes(1);
+  });
+
+  it('passes complete scanned skills to reconciliation and reloads saved tags from the cached inventory', async () => {
+    const store = await createTestStore();
+    const reconcile = vi.spyOn(store, 'reconcileSeenSkills');
+    const snapshot = makeSnapshot();
+    const app = createApp({
+      token: TEST_TOKEN,
+      roots: [],
+      scan: async () => snapshot,
+      store,
+    });
+
+    const first = await request(app)
+      .get('/api/inventory')
+      .set('Host', 'localhost:43127');
+    const custom = await store.createTag('Manual');
+    await store.updateSkill('skill-one', { tagIds: [custom.id] });
+    const cached = await request(app)
+      .get('/api/inventory')
+      .set('Host', 'localhost:43127');
+
+    expect(first.status).toBe(200);
+    expect(reconcile).toHaveBeenCalledWith(snapshot.skills);
+    expect(first.body.skills[0].tagIds.length).toBeGreaterThanOrEqual(2);
+    expect(first.body.skills[0].tagIds.length).toBeLessThanOrEqual(4);
+    expect(cached.body.skills[0].tagIds).toEqual([custom.id]);
+    expect(cached.body.scan.skills[0].tagIds).toEqual([custom.id]);
+    expect(cached.body.tags).toContainEqual(
+      expect.objectContaining({ id: custom.id }),
+    );
   });
 
   it('deduplicates simultaneous initial scans', async () => {
@@ -514,20 +553,44 @@ describe('skill manager scan composition', () => {
     expect(scan).toHaveBeenCalledTimes(2);
   });
 
+  it('does not overwrite manually saved tags during a rescan', async () => {
+    const store = await createTestStore();
+    const scan = vi.fn(async () => makeSnapshot());
+    const app = createApp({ token: TEST_TOKEN, roots: [], scan, store });
+    await request(app)
+      .get('/api/inventory')
+      .set('Host', 'localhost:43127');
+    const manual = await store.createTag('Manual');
+    await store.updateSkill('skill-one', { tagIds: [manual.id] });
+
+    const response = await request(app)
+      .post('/api/scan')
+      .set('Host', 'localhost:43127')
+      .set('x-skill-manager-token', TEST_TOKEN)
+      .send({});
+
+    expect(response.status).toBe(200);
+    expect(response.body.inventory.skills[0].tagIds).toEqual([manual.id]);
+    expect(response.body.inventory.scan.skills[0].tagIds).toEqual([manual.id]);
+  });
+
   it('retains the last successful inventory when a rescan fails completely', async () => {
     const scan = vi
       .fn()
       .mockResolvedValueOnce(makeSnapshot())
       .mockRejectedValueOnce(new Error('/private/path must stay secret'));
+    const store = await createTestStore();
     const app = createApp({
       token: TEST_TOKEN,
       roots: [],
       scan,
-      store: await createTestStore(),
+      store,
     });
     await request(app)
       .get('/api/inventory')
       .set('Host', '127.0.0.1:43127');
+    const manual = await store.createTag('Manual');
+    await store.updateSkill('skill-one', { tagIds: [manual.id] });
 
     const failed = await request(app)
       .post('/api/scan')
@@ -545,8 +608,10 @@ describe('skill manager scan composition', () => {
     });
     expect(JSON.stringify(failed.body)).not.toContain('/private/path');
     expect(failed.body.inventory.skills[0].id).toBe('skill-one');
+    expect(failed.body.inventory.skills[0].tagIds).toEqual([manual.id]);
     expect(retained.status).toBe(200);
     expect(retained.body.skills[0].id).toBe('skill-one');
+    expect(retained.body.skills[0].tagIds).toEqual([manual.id]);
   });
 
   it('accepts a partial-root warning as a successful snapshot', async () => {
@@ -580,14 +645,14 @@ describe('skill manager scan composition', () => {
   });
 });
 
-describe('skill and category mutations', () => {
+describe('skill and tag mutations', () => {
   it.each([
     ['POST', '/api/scan', {}],
     ['PATCH', '/api/skills/skill-one', { favorite: true }],
-    ['POST', '/api/categories', { name: 'Product' }],
-    ['PATCH', '/api/categories/category-one', { name: 'Renamed' }],
-    ['PUT', '/api/categories/order', { orderedCategoryIds: [] }],
-    ['DELETE', '/api/categories/category-one', { confirm: true }],
+    ['POST', '/api/tags', { name: 'Product' }],
+    ['PATCH', '/api/tags/custom%3Atag-one', { name: 'Renamed' }],
+    ['PUT', '/api/tags/order', { orderedTagIds: [] }],
+    ['DELETE', '/api/tags/custom%3Atag-one', { confirm: true }],
   ])('requires the manager token for %s %s', async (method, route, body) => {
     const app = createApp({
       token: TEST_TOKEN,
@@ -605,7 +670,7 @@ describe('skill and category mutations', () => {
     expect(response.body.error.code).toBe('FORBIDDEN');
   });
 
-  it('creates and renames a category', async () => {
+  it('creates and renames a tag', async () => {
     const app = createApp({
       token: TEST_TOKEN,
       roots: [],
@@ -614,29 +679,57 @@ describe('skill and category mutations', () => {
     });
 
     const created = await request(app)
-      .post('/api/categories')
+      .post('/api/tags')
       .set('Host', '127.0.0.1:43127')
       .set('x-skill-manager-token', TEST_TOKEN)
       .send({ name: ' Product ' });
     const renamed = await request(app)
-      .patch(`/api/categories/${String(created.body.category?.id)}`)
+      .patch(`/api/tags/${encodeURIComponent(String(created.body.tag?.id))}`)
       .set('Host', '127.0.0.1:43127')
       .set('x-skill-manager-token', TEST_TOKEN)
       .send({ name: 'Design' });
 
     expect(created.status).toBe(201);
-    expect(created.body.category.name).toBe('Product');
+    expect(created.body.tag.name).toBe('Product');
     expect(renamed.status).toBe(200);
-    expect(renamed.body.category).toMatchObject({
-      id: created.body.category.id,
+    expect(renamed.body.tag).toMatchObject({
+      id: created.body.tag.id,
       name: 'Design',
     });
   });
 
-  it('reorders every existing category exactly once', async () => {
+  it('routes an encoded tag ID to the exact tag', async () => {
     const store = await createTestStore();
-    const first = await store.createCategory('First');
-    const second = await store.createCategory('Second');
+    const tagId = 'builtin:product-design';
+    const app = createApp({
+      token: TEST_TOKEN,
+      roots: [],
+      scan: async () => makeSnapshot(),
+      store,
+    });
+
+    const response = await request(app)
+      .patch(`/api/tags/${encodeURIComponent(tagId)}`)
+      .set('Host', 'localhost:43127')
+      .set('x-skill-manager-token', TEST_TOKEN)
+      .send({ name: '产品工作' });
+
+    expect(response.status).toBe(200);
+    expect(response.body.tag).toMatchObject({ id: tagId, name: '产品工作' });
+  });
+
+  it('reorders every existing tag exactly once', async () => {
+    const store = await createTestStore();
+    const first = await store.createTag('First');
+    const second = await store.createTag('Second');
+    const original = await store.load();
+    const orderedTagIds = [
+      second.id,
+      first.id,
+      ...original.tags
+        .filter(({ id }) => id !== first.id && id !== second.id)
+        .map(({ id }) => id),
+    ];
     const app = createApp({
       token: TEST_TOKEN,
       roots: [],
@@ -645,30 +738,34 @@ describe('skill and category mutations', () => {
     });
 
     const valid = await request(app)
-      .put('/api/categories/order')
+      .put('/api/tags/order')
       .set('Host', 'localhost:43127')
       .set('x-skill-manager-token', TEST_TOKEN)
-      .send({ orderedCategoryIds: [second.id, first.id] });
+      .send({ orderedTagIds });
     const invalid = await request(app)
-      .put('/api/categories/order')
+      .put('/api/tags/order')
       .set('Host', 'localhost:43127')
       .set('x-skill-manager-token', TEST_TOKEN)
-      .send({ orderedCategoryIds: [first.id] });
+      .send({ orderedTagIds: [first.id] });
 
     expect(valid.status).toBe(200);
-    expect(valid.body.categories.map(({ id }: { id: string }) => id)).toEqual([
-      second.id,
-      first.id,
-    ]);
+    expect(valid.body.tags.map(({ id }: { id: string }) => id)).toEqual(
+      orderedTagIds,
+    );
     expect(invalid.status).toBe(400);
     expect(invalid.body.error.code).toBe('INVALID_INPUT');
   });
 
-  it('requires deletion confirmation and moves categorized skills to uncategorized', async () => {
+  it('deletes only the selected tag while preserving other skill state', async () => {
     const store = await createTestStore();
-    const category = await store.createCategory('Product');
-    await store.reconcileSeenSkills(['skill-one']);
-    await store.updateSkill('skill-one', { categoryId: category.id });
+    await store.reconcileSeenSkills(makeSnapshot().skills);
+    const tag = await store.createTag('Product');
+    const otherTagId = (await store.load()).skills['skill-one']!.tagIds[0]!;
+    await store.updateSkill('skill-one', {
+      favorite: true,
+      tagIds: [tag.id, otherTagId],
+      note: 'keep me',
+    });
     const app = createApp({
       token: TEST_TOKEN,
       roots: [],
@@ -676,13 +773,8 @@ describe('skill and category mutations', () => {
       store,
     });
 
-    const unconfirmed = await request(app)
-      .delete(`/api/categories/${category.id}`)
-      .set('Host', 'localhost:43127')
-      .set('x-skill-manager-token', TEST_TOKEN)
-      .send({ confirm: false });
     const deleted = await request(app)
-      .delete(`/api/categories/${category.id}`)
+      .delete(`/api/tags/${encodeURIComponent(tag.id)}`)
       .set('Host', 'localhost:43127')
       .set('x-skill-manager-token', TEST_TOKEN)
       .send({ confirm: true });
@@ -690,23 +782,102 @@ describe('skill and category mutations', () => {
       .get('/api/inventory')
       .set('Host', 'localhost:43127');
 
-    expect(unconfirmed.status).toBe(400);
-    expect(unconfirmed.body.error.code).toBe('CONFIRMATION_REQUIRED');
     expect(deleted.status).toBe(200);
     expect(deleted.body).toEqual({
-      deletedCategoryId: category.id,
+      deletedTagId: tag.id,
       updatedSkillIds: ['skill-one'],
     });
-    expect(inventory.body.skills[0].categoryId).toBeNull();
+    expect(inventory.body.skills[0]).toMatchObject({
+      favorite: true,
+      tagIds: [otherTagId],
+      note: 'keep me',
+    });
+    const persisted = await store.load();
+    expect(persisted.skills['skill-one']).toMatchObject({
+      favorite: true,
+      tagIds: [otherTagId],
+      tagsInitialized: true,
+      note: 'keep me',
+    });
+  });
+
+  it.each([
+    [{ confirm: false }],
+    [{}],
+    [{ confirm: true, extra: true }],
+  ])('requires exact deletion confirmation for tags', async (body) => {
+    const app = createApp({
+      token: TEST_TOKEN,
+      roots: [],
+      scan: async () => makeSnapshot(),
+      store: await createTestStore(),
+    });
+
+    const response = await request(app)
+      .delete('/api/tags/builtin%3Aproduct-design')
+      .set('Host', 'localhost:43127')
+      .set('x-skill-manager-token', TEST_TOKEN)
+      .send(body);
+
+    expect(response.status).toBe(400);
+    expect(response.body.error).toEqual({
+      code: 'CONFIRMATION_REQUIRED',
+      message: '删除标签前需要明确确认。',
+    });
+  });
+
+  it('saves multiple tags and returns the complete user state', async () => {
+    const store = await createTestStore();
+    const app = createApp({
+      token: TEST_TOKEN,
+      roots: [],
+      scan: async () => makeSnapshot(),
+      store,
+    });
+    const inventory = await request(app)
+      .get('/api/inventory')
+      .set('Host', 'localhost:43127');
+    const tagIds = inventory.body.tags
+      .slice(0, 3)
+      .map(({ id }: { id: string }) => id);
+
+    const response = await request(app)
+      .patch('/api/skills/skill-one')
+      .set('Host', 'localhost:43127')
+      .set('x-skill-manager-token', TEST_TOKEN)
+      .send({ favorite: true, tagIds, note: 'multi-tag' });
+
+    expect(response.status).toBe(200);
+    expect(response.body.skill).toMatchObject({
+      id: 'skill-one',
+      favorite: true,
+      tagIds,
+      note: 'multi-tag',
+    });
+    expect(response.body.userState).toMatchObject({
+      skillId: 'skill-one',
+      favorite: true,
+      tagIds,
+      tagsInitialized: true,
+      note: 'multi-tag',
+    });
   });
 
   it.each([
     ['PATCH', '/api/skills/skill-one', {}],
     ['PATCH', '/api/skills/skill-one', { favorite: 'yes' }],
+    ['PATCH', '/api/skills/skill-one', { tagIds: 'all' }],
+    ['PATCH', '/api/skills/skill-one', { tagIds: ['builtin:codex', 42] }],
+    [
+      'PATCH',
+      '/api/skills/skill-one',
+      { tagIds: ['builtin:codex', 'builtin:codex'] },
+    ],
+    ['PATCH', '/api/skills/skill-one', { categoryId: null }],
     ['PATCH', '/api/skills/skill-one', { unexpected: true }],
-    ['POST', '/api/categories', { name: 42 }],
-    ['PATCH', '/api/categories/category-one', { name: '' }],
-    ['PUT', '/api/categories/order', { orderedCategoryIds: 'all' }],
+    ['POST', '/api/tags', { name: 42 }],
+    ['PATCH', '/api/tags/custom%3Atag-one', { name: '' }],
+    ['PUT', '/api/tags/order', { orderedTagIds: 'all' }],
   ])('rejects an invalid body for %s %s', async (method, route, body) => {
     const app = createApp({
       token: TEST_TOKEN,
@@ -725,7 +896,7 @@ describe('skill and category mutations', () => {
     expect(response.body.error.code).toBe('INVALID_INPUT');
   });
 
-  it('returns stable not-found errors for unknown skills and categories', async () => {
+  it('returns stable not-found errors for unknown skills and tags', async () => {
     const app = createApp({
       token: TEST_TOKEN,
       roots: [],
@@ -737,18 +908,51 @@ describe('skill and category mutations', () => {
       .patch('/api/skills/unknown')
       .set('Host', 'localhost:43127')
       .set('x-skill-manager-token', TEST_TOKEN)
-      .send({ favorite: true });
-    const category = await request(app)
-      .patch('/api/categories/unknown')
+      .send({ tagIds: ['unknown'] });
+    const tag = await request(app)
+      .patch('/api/tags/unknown')
       .set('Host', 'localhost:43127')
       .set('x-skill-manager-token', TEST_TOKEN)
       .send({ name: 'Other' });
+    const skillTag = await request(app)
+      .patch('/api/skills/skill-one')
+      .set('Host', 'localhost:43127')
+      .set('x-skill-manager-token', TEST_TOKEN)
+      .send({ tagIds: ['unknown'] });
 
     expect(skill.status).toBe(404);
     expect(skill.body.error.code).toBe('SKILL_NOT_FOUND');
-    expect(category.status).toBe(404);
-    expect(category.body.error.code).toBe('CATEGORY_NOT_FOUND');
+    expect(tag.status).toBe(404);
+    expect(tag.body.error.code).toBe('TAG_NOT_FOUND');
+    expect(skillTag.status).toBe(404);
+    expect(skillTag.body.error.code).toBe('TAG_NOT_FOUND');
   });
+
+  it.each([
+    ['POST', '/api/categories', { name: 'Old' }],
+    ['PATCH', '/api/categories/old', { name: 'Old' }],
+    ['PUT', '/api/categories/order', { orderedCategoryIds: [] }],
+    ['DELETE', '/api/categories/old', { confirm: true }],
+  ])(
+    'returns API_NOT_FOUND for the retired category API %s %s',
+    async (method, route, body) => {
+      const app = createApp({
+        token: TEST_TOKEN,
+        roots: [],
+        scan: async () => makeSnapshot(),
+        store: await createTestStore(),
+      });
+
+      const response = await request(app)
+        [method.toLowerCase() as 'post'](route)
+        .set('Host', 'localhost:43127')
+        .set('x-skill-manager-token', TEST_TOKEN)
+        .send(body);
+
+      expect(response.status).toBe(404);
+      expect(response.body.error.code).toBe('API_NOT_FOUND');
+    },
+  );
 });
 
 describe('API input and failure mapping', () => {
@@ -779,7 +983,7 @@ describe('API input and failure mapping', () => {
     });
 
     const malformed = await request(app)
-      .post('/api/categories')
+      .post('/api/tags')
       .set('Host', 'localhost:43127')
       .set('x-skill-manager-token', TEST_TOKEN)
       .set('Content-Type', 'application/json')

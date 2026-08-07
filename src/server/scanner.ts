@@ -409,7 +409,7 @@ export const scanRoots = async (
             ),
           ],
           favorite: false,
-          categoryId: null,
+          tagIds: [],
           note: '',
           warnings: [message],
         });
@@ -498,7 +498,7 @@ export const scanRoots = async (
           prompt: parsed.prompt,
           sources: [source],
           favorite: false,
-          categoryId: null,
+          tagIds: [],
           note: '',
           warnings: [...parsed.warnings],
         });

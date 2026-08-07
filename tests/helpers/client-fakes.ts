@@ -126,13 +126,7 @@ export const makeClientInventory = (
   };
 };
 
-type CurrentSkillManagerApiCore = Pick<
-  SkillManagerApi,
-  'getInventory' | 'rescan' | 'updateSkill'
->;
-
-// Task 4 will bind tag mutations to SkillManagerApi after the real API migrates.
-export interface FakeSkillManagerApi extends CurrentSkillManagerApiCore {
+export interface FakeSkillManagerApi extends SkillManagerApi {
   getInventory: ReturnType<typeof vi.fn<SkillManagerApi['getInventory']>>;
   rescan: ReturnType<typeof vi.fn<SkillManagerApi['rescan']>>;
   updateSkill: ReturnType<typeof vi.fn<SkillManagerApi['updateSkill']>>;
