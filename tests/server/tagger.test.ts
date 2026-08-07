@@ -52,11 +52,16 @@ describe('built-in tags', () => {
     expect(new Set(BUILTIN_TAGS.map(({ id }) => id)).size).toBe(29);
     expect(new Set(BUILTIN_TAGS.map(({ ruleKey }) => ruleKey)).size).toBe(29);
     expect(new Set(BUILTIN_TAGS.map(({ name }) => name)).size).toBe(29);
+    expect(Object.isFrozen(BUILTIN_TAGS)).toBe(true);
+    expect(BUILTIN_TAGS.every((tag) => Object.isFrozen(tag))).toBe(true);
   });
 
   it('builds stable IDs from rule keys', () => {
     expect(builtInTagId('product-design')).toBe('builtin:product-design');
-    expect(builtInTagId('product-design')).toBe('builtin:product-design');
+    expect(builtInTagId('chart')).toBe('builtin:chart');
+    expect(BUILTIN_TAGS.map(({ id }) => id)).toEqual(
+      BUILTIN_TAG_DEFINITIONS.map(([ruleKey]) => builtInTagId(ruleKey)),
+    );
   });
 });
 
@@ -142,6 +147,21 @@ describe('classifySkillRules', () => {
     ]);
   });
 
+  it('uses strong scored signals when disabled rules leave an override short', () => {
+    const skill = makeSkill('make-prd', { description: 'Figma prototype' });
+
+    expect(classifySkillRules(skill, ['product-design'])).toEqual([
+      'writing',
+      'document',
+    ]);
+    expect(
+      classifySkillRules(skill, ['product-design', 'writing']),
+    ).toEqual(['document', 'figma']);
+    expect(
+      classifySkillRules(skill, ['product-design', 'writing', 'document']),
+    ).toEqual(['figma', 'prototype']);
+  });
+
   it('uses normalized canonical metadata and plugin context', () => {
     const skill = makeSkill('opaque-id', {
       canonicalName: '  FIGMA-CODE-CONNECT  ',
@@ -163,6 +183,24 @@ describe('classifySkillRules', () => {
     });
 
     expect(classifySkillRules(skill)).toContain('figma');
+  });
+
+  it.each([
+    'digital-marketing',
+    'paragraph',
+    'password',
+    'protesting',
+  ])('does not match English rule terms inside %s', (identity) => {
+    expect(classifySkillRules(makeSkill(identity))).toEqual([
+      'automation',
+      'project-collaboration',
+    ]);
+  });
+
+  it('does not multiply duplicate identity text across ID, canonical name, and title', () => {
+    expect(
+      classifySkillRules(makeSkill('writing', { description: 'Figma' })),
+    ).toEqual(['figma', 'writing']);
   });
 
   it('gives a vague unknown Skill a deterministic two-rule fallback', () => {
@@ -258,5 +296,35 @@ describe('ensureBuiltInTags', () => {
     expect(result.tags.some(({ id }) => id === 'builtin:product-design')).toBe(
       false,
     );
+  });
+
+  it('rejects a reserved default ID owned by a different rule', () => {
+    const data = makeData({
+      tags: [
+        {
+          id: 'builtin:product-design',
+          ruleKey: null,
+          name: '自定义标签',
+          createdAt: '2026-08-01T00:00:00.000Z',
+          updatedAt: '2026-08-01T00:00:00.000Z',
+        },
+      ],
+    });
+
+    expect(() => ensureBuiltInTags(data, NOW)).toThrowError(
+      'Built-in tag ID conflict',
+    );
+  });
+
+  it('is idempotent and does not mutate its input', () => {
+    const data = makeData();
+    const original = structuredClone(data);
+
+    const first = ensureBuiltInTags(data, NOW);
+    const second = ensureBuiltInTags(first, NOW);
+
+    expect(data).toEqual(original);
+    expect(first.tags).toHaveLength(29);
+    expect(second).toBe(first);
   });
 });

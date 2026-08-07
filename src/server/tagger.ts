@@ -35,19 +35,23 @@ export const BUILTIN_TAG_DEFINITIONS = [
 export type BuiltInRuleKey = (typeof BUILTIN_TAG_DEFINITIONS)[number][0];
 
 export interface BuiltInTagDefinition {
-  id: string;
-  ruleKey: BuiltInRuleKey;
-  name: string;
+  readonly id: string;
+  readonly ruleKey: BuiltInRuleKey;
+  readonly name: string;
 }
 
 export const builtInTagId = (ruleKey: string): string => `builtin:${ruleKey}`;
 
-export const BUILTIN_TAGS: readonly BuiltInTagDefinition[] =
-  BUILTIN_TAG_DEFINITIONS.map(([ruleKey, name]) => ({
-    id: builtInTagId(ruleKey),
-    ruleKey,
-    name,
-  }));
+export const BUILTIN_TAGS: readonly Readonly<BuiltInTagDefinition>[] =
+  Object.freeze(
+    BUILTIN_TAG_DEFINITIONS.map(([ruleKey, name]) =>
+      Object.freeze({
+        id: builtInTagId(ruleKey),
+        ruleKey,
+        name,
+      }),
+    ),
+  );
 
 const BUILTIN_RULE_KEYS = new Set<BuiltInRuleKey>(
   BUILTIN_TAG_DEFINITIONS.map(([ruleKey]) => ruleKey),
@@ -264,6 +268,21 @@ const ruleSignalWeight = (ruleKey: BuiltInRuleKey): number => {
 const normalize = (value: string): string =>
   value.normalize('NFKC').toLocaleLowerCase('en-US').replace(/\s+/g, ' ').trim();
 
+const escapeRegExp = (value: string): string =>
+  value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+const matchesRuleTerm = (text: string, rawTerm: string): boolean => {
+  const term = normalize(rawTerm);
+  if (/\p{Script=Han}/u.test(term)) return text.includes(term);
+
+  const leftBoundary = /^[a-z0-9]/.test(term) ? '(?:^|[^a-z0-9])' : '';
+  const rightBoundary = /[a-z0-9]$/.test(term) ? '(?=$|[^a-z0-9])' : '';
+  return new RegExp(
+    `${leftBoundary}${escapeRegExp(term)}${rightBoundary}`,
+    'u',
+  ).test(text);
+};
+
 interface WeightedText {
   text: string;
   weight: number;
@@ -288,9 +307,13 @@ const normalizedInputs = (skill: SkillRecord): WeightedText[] => {
     }
   }
 
-  return inputs
-    .map(({ text, weight }) => ({ text: normalize(text), weight }))
-    .filter(({ text }) => text.length > 0);
+  const byText = new Map<string, number>();
+  for (const input of inputs) {
+    const text = normalize(input.text);
+    if (text.length === 0) continue;
+    byText.set(text, Math.max(input.weight, byText.get(text) ?? 0));
+  }
+  return [...byText].map(([text, weight]) => ({ text, weight }));
 };
 
 const uniqueEnabledRules = (
@@ -330,9 +353,11 @@ const fillToTwo = (
   rules: readonly BuiltInRuleKey[],
   disabled: ReadonlySet<string>,
   technical: boolean,
+  scoredRules: readonly BuiltInRuleKey[] = [],
 ): BuiltInRuleKey[] => {
   const result = uniqueEnabledRules(rules, disabled);
   for (const rule of [
+    ...scoredRules,
     ...fallbackRules(technical),
     ...BUILTIN_TAG_DEFINITIONS.map(([ruleKey]) => ruleKey),
   ]) {
@@ -352,22 +377,17 @@ export const classifySkillRules = (
     (identity): identity is keyof typeof CURRENT_SKILL_OVERRIDES =>
       Object.hasOwn(CURRENT_SKILL_OVERRIDES, identity),
   );
+  const inputs = normalizedInputs(skill);
   const technical = skill.sources.some(({ kind }) => kind === 'plugin') ||
-    normalizedInputs(skill).some(({ text }) =>
+    inputs.some(({ text }) =>
       /\b(code|coding|developer|development|plugin|api|git)\b|软件开发|代码|编程|调试|测试/.test(
         text,
       ),
     );
-
-  if (overrideKey) {
-    return fillToTwo(CURRENT_SKILL_OVERRIDES[overrideKey], disabled, technical);
-  }
-
-  const inputs = normalizedInputs(skill);
   const scored = BUILTIN_TAG_DEFINITIONS.map(([ruleKey], index) => {
     const score = inputs.reduce((total, input) => {
       const matches = RULE_TERMS[ruleKey].filter((term) =>
-        input.text.includes(normalize(term)),
+        matchesRuleTerm(input.text, term),
       ).length;
       return total + matches * input.weight * ruleSignalWeight(ruleKey);
     }, 0);
@@ -378,25 +398,36 @@ export const classifySkillRules = (
     .slice(0, 4)
     .map(({ ruleKey }) => ruleKey);
 
+  if (overrideKey) {
+    const overrideRules = uniqueEnabledRules(
+      CURRENT_SKILL_OVERRIDES[overrideKey],
+      disabled,
+    );
+    return overrideRules.length >= 2
+      ? overrideRules
+      : fillToTwo(overrideRules, disabled, technical, scored);
+  }
+
   return fillToTwo(scored, disabled, technical);
 };
 
 export const ensureBuiltInTags = (data: UserData, now: string): UserData => {
   const disabled = new Set(data.disabledRuleKeys);
+  const tagsById = new Map(data.tags.map((tag) => [tag.id, tag]));
   const existingRuleKeys = new Set(
     data.tags
       .map(({ ruleKey }) => ruleKey)
       .filter((ruleKey): ruleKey is string => ruleKey !== null),
   );
-  const missing: Tag[] = BUILTIN_TAGS.filter(
-    ({ ruleKey }) => !disabled.has(ruleKey) && !existingRuleKeys.has(ruleKey),
-  ).map(({ id, name, ruleKey }) => ({
-    id,
-    name,
-    ruleKey,
-    createdAt: now,
-    updatedAt: now,
-  }));
+  const missing: Tag[] = [];
+  for (const { id, name, ruleKey } of BUILTIN_TAGS) {
+    if (disabled.has(ruleKey) || existingRuleKeys.has(ruleKey)) continue;
+    const idOwner = tagsById.get(id);
+    if (idOwner !== undefined && idOwner.ruleKey !== ruleKey) {
+      throw new Error('Built-in tag ID conflict');
+    }
+    missing.push({ id, name, ruleKey, createdAt: now, updatedAt: now });
+  }
 
   if (missing.length === 0) return data;
   return { ...data, tags: [...data.tags, ...missing] };
