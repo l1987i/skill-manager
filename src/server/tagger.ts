@@ -354,7 +354,9 @@ export const classifySkillRules = (
   );
   const technical = skill.sources.some(({ kind }) => kind === 'plugin') ||
     normalizedInputs(skill).some(({ text }) =>
-      /\b(code|coding|developer|development|plugin|api|git)\b/.test(text),
+      /\b(code|coding|developer|development|plugin|api|git)\b|软件开发|代码|编程|调试|测试/.test(
+        text,
+      ),
     );
 
   if (overrideKey) {

@@ -181,6 +181,19 @@ describe('classifySkillRules', () => {
     ]);
   });
 
+  it('uses the technical fallback for Chinese software development metadata', () => {
+    const skill = makeSkill('gongju', { description: '软件开发' });
+
+    expect(classifySkillRules(skill)).toEqual([
+      'software-development',
+      'development-workflow',
+    ]);
+    expect(classifySkillRules(skill, ['development-workflow'])).toEqual([
+      'software-development',
+      'automation',
+    ]);
+  });
+
   it('fully excludes disabled and unknown rules while preserving stable fallback', () => {
     const skill = makeSkill('make-prd');
     const result = classifySkillRules(skill, [
