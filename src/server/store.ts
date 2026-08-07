@@ -267,6 +267,7 @@ export class UserStore {
       const now = this.#timestamp(data);
       const ensured = ensureValidBuiltInTags(data, now);
       data.tags = ensured.tags;
+      data.updatedAt = ensured.updatedAt;
       const nowMs = Date.parse(now);
       for (const [skillId, state] of Object.entries(data.skills)) {
         if (
@@ -350,7 +351,9 @@ export class UserStore {
       const validatedDraft = validateUserData(draft);
       await this.#writeData(validatedDraft);
       this.#data = validatedDraft;
-      return structuredClone(result);
+      return result === draft
+        ? (cloneUserData(validatedDraft) as Result)
+        : structuredClone(result);
     });
   }
 
@@ -1083,7 +1086,11 @@ function migrateLegacyUserData(data: LegacyUserData, now: string): UserData {
 
 function ensureValidBuiltInTags(data: UserData, now: string): UserData {
   try {
-    return validateUserData(ensureBuiltInTags(data, now));
+    const coordinatedNow = isAfter(data.updatedAt, now) ? data.updatedAt : now;
+    const coordinatedData = { ...data, updatedAt: coordinatedNow };
+    return validateUserData(
+      ensureBuiltInTags(coordinatedData, coordinatedNow),
+    );
   } catch (error) {
     if (error instanceof StoreError && error.code === 'INVALID_DATA') {
       throw error;

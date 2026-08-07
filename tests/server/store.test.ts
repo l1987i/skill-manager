@@ -558,6 +558,16 @@ describe('UserStore skill updates and one-time classification', () => {
     }
   });
 
+  it('returns a null-prototype skill map after reconciliation', async () => {
+    const dataPath = await temporaryStorePath();
+    const store = new UserStore(dataPath);
+    await store.load();
+
+    const data = await store.reconcileSeenSkills([makeSkill('skill')]);
+
+    expect(Object.getPrototypeOf(data.skills)).toBeNull();
+  });
+
   it('keeps a migrated category while filling and capping automatic tags', async () => {
     const dataPath = await temporaryStorePath();
     await writeFile(dataPath, JSON.stringify({
@@ -810,6 +820,31 @@ describe('UserStore skill updates and one-time classification', () => {
 });
 
 describe('UserStore persistence and lifecycle regressions', () => {
+  it('advances an old v2 root timestamp before ensuring missing built-in tags', async () => {
+    const dataPath = await temporaryStorePath();
+    const oldData = makeV2({ updatedAt: OLD });
+    await writeFile(dataPath, JSON.stringify(oldData));
+    const store = new UserStore(dataPath, { now: () => new Date(NOW) });
+    await store.load();
+
+    const reconciled = await store.reconcileSeenSkills([makeSkill('unknown')]);
+
+    expect(reconciled.tags).toHaveLength(29);
+    expect(reconciled.updatedAt).toBe(NOW);
+    expect(
+      reconciled.tags.every(
+        ({ updatedAt }) => Date.parse(updatedAt) <= Date.parse(reconciled.updatedAt),
+      ),
+    ).toBe(true);
+    const persisted = JSON.parse(await readFile(dataPath, 'utf8')) as UserData;
+    expect(persisted.updatedAt).toBe(NOW);
+    expect(
+      persisted.tags.every(
+        ({ updatedAt }) => Date.parse(updatedAt) <= Date.parse(persisted.updatedAt),
+      ),
+    ).toBe(true);
+  });
+
   it('retains missing skills for 30 days, prunes after it, and restores state on reinstall', async () => {
     const dataPath = await temporaryStorePath();
     let now = new Date('2026-08-01T00:00:00.000Z');
