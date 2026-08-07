@@ -96,13 +96,15 @@ export const Sidebar = ({
                 <span title={tag.name}>{tag.name}</span>
                 <span aria-hidden="true">{count}</span>
               </button>
-              <input
-                className="tag-toggle-checkbox"
-                type="checkbox"
-                checked={isSelected}
-                aria-label={`${isSelected ? '移出' : '加入'}组合筛选 ${tag.name}`}
-                onChange={() => onTagToggle(tag.id)}
-              />
+              <label className="tag-toggle-target">
+                <input
+                  className="tag-toggle-checkbox"
+                  type="checkbox"
+                  checked={isSelected}
+                  aria-label={`${isSelected ? '移出' : '加入'}组合筛选 ${tag.name}`}
+                  onChange={() => onTagToggle(tag.id)}
+                />
+              </label>
             </div>
           );
         })}

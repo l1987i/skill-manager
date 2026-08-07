@@ -212,7 +212,7 @@ textarea:focus-visible {
 
 .tag-filter-row {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 20px;
+  grid-template-columns: minmax(0, 1fr) 24px;
   align-items: center;
   gap: 4px;
   min-width: 0;
@@ -222,10 +222,18 @@ textarea:focus-visible {
   min-width: 0;
 }
 
+.tag-toggle-target {
+  display: grid;
+  min-width: 24px;
+  min-height: 24px;
+  cursor: pointer;
+  place-items: center;
+}
+
 .tag-toggle-checkbox {
   width: 16px;
   height: 16px;
-  margin: 0 2px;
+  margin: 0;
   accent-color: #1769d2;
 }
 
@@ -1076,6 +1084,51 @@ textarea:focus-visible {
 
   .skill-row .prompt-preview {
     grid-column: 2 / 5;
+  }
+}
+
+@media (min-width: 950px) and (max-width: 1361px) {
+  .app-shell.has-detail .skill-row {
+    grid-template-areas:
+      "source state"
+      "title title"
+      "description description"
+      "tags tags"
+      "prompt prompt";
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-items: start;
+    gap: 6px 10px;
+  }
+
+  .app-shell.has-detail .skill-row > :not(.skill-item-button) {
+    min-width: 0;
+    max-width: 100%;
+  }
+
+  .app-shell.has-detail .skill-row .source-badges {
+    grid-area: source;
+    overflow: hidden;
+  }
+
+  .app-shell.has-detail .skill-row h2 {
+    grid-area: title;
+  }
+
+  .app-shell.has-detail .skill-row .skill-description {
+    grid-area: description;
+  }
+
+  .app-shell.has-detail .skill-row .skill-tags {
+    grid-area: tags;
+  }
+
+  .app-shell.has-detail .skill-row .prompt-preview {
+    grid-area: prompt;
+  }
+
+  .app-shell.has-detail .skill-row .skill-state-icons {
+    grid-area: state;
+    justify-self: end;
   }
 }
 

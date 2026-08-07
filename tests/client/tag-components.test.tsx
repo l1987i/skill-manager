@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 
@@ -8,6 +10,8 @@ import { TagBadges } from '../../src/client/components/TagBadges.js';
 import { Toolbar } from '../../src/client/components/Toolbar.js';
 import type { InventoryCounts } from '../../src/client/inventory.js';
 import type { SkillRecord, Tag } from '../../src/shared/types.js';
+
+const clientStyles = readFileSync('src/client/styles.css', 'utf8');
 
 const makeTag = (id: string, name: string): Tag => ({
   id,
@@ -124,7 +128,7 @@ describe('Sidebar', () => {
     expect(onTagPrimary).toHaveBeenCalledWith('__proto__');
   });
 
-  it('uses independent checkbox controls with dynamic labels', () => {
+  it('uses independent checkbox targets with dynamic labels', () => {
     const onTagPrimary = vi.fn();
     const onTagToggle = vi.fn();
     render(
@@ -144,8 +148,15 @@ describe('Sidebar', () => {
     expect(remove).toBeChecked();
     expect(add).not.toBeChecked();
 
-    fireEvent.click(remove);
-    fireEvent.click(add);
+    const removeTarget = remove.closest('label');
+    const addTarget = add.closest('label');
+    expect(removeTarget).toHaveClass('tag-toggle-target');
+    expect(addTarget).toHaveClass('tag-toggle-target');
+    expect(removeTarget).toContainElement(remove);
+    expect(addTarget).toContainElement(add);
+
+    fireEvent.click(removeTarget!);
+    fireEvent.click(addTarget!);
 
     expect(onTagToggle).toHaveBeenNthCalledWith(1, 'product');
     expect(onTagToggle).toHaveBeenNthCalledWith(2, '__proto__');
@@ -166,6 +177,40 @@ describe('Sidebar', () => {
         'true',
       );
     }
+  });
+});
+
+describe('responsive tag layout contracts', () => {
+  it('uses explicit zero-minimum grid areas when detail is open at medium widths', () => {
+    expect(clientStyles).toMatch(
+      /@media \(min-width: 950px\) and \(max-width: 1361px\)\s*\{[\s\S]*?\.app-shell\.has-detail \.skill-row\s*\{[\s\S]*?grid-template-columns:\s*repeat\(2, minmax\(0, 1fr\)\);/u,
+    );
+    expect(clientStyles).toMatch(
+      /\.app-shell\.has-detail \.skill-row\s*\{[\s\S]*?grid-template-areas:\s*"source state"\s*"title title"\s*"description description"\s*"tags tags"\s*"prompt prompt";/u,
+    );
+
+    for (const [selector, area] of [
+      ['.source-badges', 'source'],
+      ['h2', 'title'],
+      ['.skill-description', 'description'],
+      ['.skill-tags', 'tags'],
+      ['.prompt-preview', 'prompt'],
+      ['.skill-state-icons', 'state'],
+    ] as const) {
+      expect(clientStyles).toMatch(
+        new RegExp(
+          `\\.app-shell\\.has-detail \\.skill-row ${selector.replace('.', '\\.')}`
+            + `\\s*\\{[^}]*grid-area:\\s*${area};`,
+          'u',
+        ),
+      );
+    }
+  });
+
+  it('gives sidebar tag checkbox labels a 24px minimum target', () => {
+    expect(clientStyles).toMatch(
+      /\.tag-toggle-target\s*\{[^}]*min-width:\s*24px;[^}]*min-height:\s*24px;/u,
+    );
   });
 });
 
