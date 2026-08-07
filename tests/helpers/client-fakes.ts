@@ -2,13 +2,13 @@ import { vi } from 'vitest';
 
 import type { SkillManagerApi } from '../../src/client/api.js';
 import type {
-  Category,
-  CreateCategoryResponse,
-  DeleteCategoryResponse,
+  CreateTagResponse,
+  DeleteTagResponse,
   InventoryResponse,
-  ReorderCategoriesResponse,
+  ReorderTagsResponse,
   SkillRecord,
-  UpdateCategoryResponse,
+  Tag,
+  UpdateTagResponse,
   UpdateSkillStateRequest,
   UpdateSkillStateResponse,
 } from '../../src/shared/types.js';
@@ -31,17 +31,16 @@ export const makeClientSkill = (
     },
   ],
   favorite: true,
-  categoryId: 'product',
+  tagIds: ['builtin:product-design', 'custom:frequent'],
   note: 'PRD 前使用',
   warnings: [],
   ...overrides,
 });
 
-export const makeClientCategory = (
-  overrides: Partial<Category> = {},
-): Category => ({
-  id: 'product',
-  name: '产品策划',
+export const makeClientTag = (overrides: Partial<Tag> = {}): Tag => ({
+  id: 'builtin:product-design',
+  name: '产品设计',
+  ruleKey: 'product-design',
   createdAt: '2026-08-07T00:00:00.000Z',
   updatedAt: '2026-08-07T00:00:00.000Z',
   ...overrides,
@@ -59,7 +58,11 @@ export const makeClientInventory = (
       description: '检查技能质量与结构。',
       prompt: { text: '审查技能并列出风险。', generated: false },
       favorite: false,
-      categoryId: null,
+      tagIds: [
+        'builtin:skill-development',
+        'builtin:quality-assurance',
+        'custom:frequent',
+      ],
       note: '',
       warnings: ['缺少示例'],
       sources: [
@@ -73,9 +76,27 @@ export const makeClientInventory = (
       ],
     }),
   ];
+  const tags = overrides.tags ?? [
+    makeClientTag(),
+    makeClientTag({
+      id: 'builtin:skill-development',
+      name: '技能开发',
+      ruleKey: 'skill-development',
+    }),
+    makeClientTag({
+      id: 'builtin:quality-assurance',
+      name: '质量保障',
+      ruleKey: 'quality-assurance',
+    }),
+    makeClientTag({
+      id: 'custom:frequent',
+      name: '常用',
+      ruleKey: null,
+    }),
+  ];
   return {
     skills,
-    categories: [makeClientCategory()],
+    tags,
     scan: {
       scannedAt: '2026-08-07T00:00:00.000Z',
       roots: [
@@ -104,16 +125,22 @@ export const makeClientInventory = (
   };
 };
 
-export interface FakeSkillManagerApi extends SkillManagerApi {
+export interface FakeSkillManagerApi {
   getInventory: ReturnType<typeof vi.fn<SkillManagerApi['getInventory']>>;
   rescan: ReturnType<typeof vi.fn<SkillManagerApi['rescan']>>;
   updateSkill: ReturnType<typeof vi.fn<SkillManagerApi['updateSkill']>>;
-  createCategory: ReturnType<typeof vi.fn<SkillManagerApi['createCategory']>>;
-  renameCategory: ReturnType<typeof vi.fn<SkillManagerApi['renameCategory']>>;
-  reorderCategories: ReturnType<
-    typeof vi.fn<SkillManagerApi['reorderCategories']>
+  createTag: ReturnType<
+    typeof vi.fn<(name: string) => Promise<CreateTagResponse>>
   >;
-  deleteCategory: ReturnType<typeof vi.fn<SkillManagerApi['deleteCategory']>>;
+  renameTag: ReturnType<
+    typeof vi.fn<(id: string, name: string) => Promise<UpdateTagResponse>>
+  >;
+  reorderTags: ReturnType<
+    typeof vi.fn<(orderedTagIds: string[]) => Promise<ReorderTagsResponse>>
+  >;
+  deleteTag: ReturnType<
+    typeof vi.fn<(id: string) => Promise<DeleteTagResponse>>
+  >;
   inventory: () => InventoryResponse;
 }
 
@@ -121,7 +148,7 @@ export const createFakeApi = (
   inventory: InventoryResponse = makeClientInventory(),
 ): FakeSkillManagerApi => {
   let current = structuredClone(inventory);
-  let nextCategory = 1;
+  let nextTag = 1;
   const replaceSkill = (nextSkill: SkillRecord): void => {
     current = {
       ...current,
@@ -153,7 +180,8 @@ export const createFakeApi = (
           userState: {
             skillId: id,
             favorite: skill.favorite,
-            categoryId: skill.categoryId,
+            tagIds: skill.tagIds,
+            tagsInitialized: true,
             note: skill.note,
             updatedAt: current.updatedAt,
             firstSeenAt: current.updatedAt,
@@ -163,49 +191,55 @@ export const createFakeApi = (
         };
       },
     ),
-    createCategory: vi.fn(async (name: string): Promise<CreateCategoryResponse> => {
-      const category = makeClientCategory({
-        id: `category-${nextCategory++}`,
+    createTag: vi.fn(async (name: string): Promise<CreateTagResponse> => {
+      const tag = makeClientTag({
+        id: `custom:tag-${nextTag++}`,
         name: name.trim(),
+        ruleKey: null,
       });
-      current = { ...current, categories: [...current.categories, category] };
-      return { category: structuredClone(category) };
+      current = { ...current, tags: [...current.tags, tag] };
+      return { tag: structuredClone(tag) };
     }),
-    renameCategory: vi.fn(
-      async (id: string, name: string): Promise<UpdateCategoryResponse> => {
-        const existing = current.categories.find((category) => category.id === id);
-        if (existing === undefined) throw new Error('Category not found');
-        const category = { ...existing, name: name.trim() };
+    renameTag: vi.fn(
+      async (id: string, name: string): Promise<UpdateTagResponse> => {
+        const existing = current.tags.find((tag) => tag.id === id);
+        if (existing === undefined) throw new Error('Tag not found');
+        const tag = { ...existing, name: name.trim() };
         current = {
           ...current,
-          categories: current.categories.map((item) =>
-            item.id === id ? category : item,
+          tags: current.tags.map((item) =>
+            item.id === id ? tag : item,
           ),
         };
-        return { category: structuredClone(category) };
+        return { tag: structuredClone(tag) };
       },
     ),
-    reorderCategories: vi.fn(
-      async (orderedCategoryIds: string[]): Promise<ReorderCategoriesResponse> => {
-        const byId = new Map(current.categories.map((category) => [category.id, category]));
-        const categories = orderedCategoryIds.map((id) => byId.get(id)!);
-        current = { ...current, categories };
-        return { categories: structuredClone(categories) };
+    reorderTags: vi.fn(
+      async (orderedTagIds: string[]): Promise<ReorderTagsResponse> => {
+        const byId = new Map(current.tags.map((tag) => [tag.id, tag]));
+        const tags = orderedTagIds.map((id) => byId.get(id)!);
+        current = { ...current, tags };
+        return { tags: structuredClone(tags) };
       },
     ),
-    deleteCategory: vi.fn(
-      async (id: string): Promise<DeleteCategoryResponse> => {
+    deleteTag: vi.fn(
+      async (id: string): Promise<DeleteTagResponse> => {
         const updatedSkillIds = current.skills
-          .filter((skill) => skill.categoryId === id)
+          .filter((skill) => skill.tagIds.includes(id))
           .map((skill) => skill.id);
         current = {
           ...current,
-          categories: current.categories.filter((category) => category.id !== id),
+          tags: current.tags.filter((tag) => tag.id !== id),
         };
         for (const skill of [...current.skills]) {
-          if (skill.categoryId === id) replaceSkill({ ...skill, categoryId: null });
+          if (skill.tagIds.includes(id)) {
+            replaceSkill({
+              ...skill,
+              tagIds: skill.tagIds.filter((tagId) => tagId !== id),
+            });
+          }
         }
-        return { deletedCategoryId: id, updatedSkillIds };
+        return { deletedTagId: id, updatedSkillIds };
       },
     ),
     inventory: () => structuredClone(current),

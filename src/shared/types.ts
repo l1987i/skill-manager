@@ -40,14 +40,15 @@ export interface SkillRecord {
   prompt: SkillPrompt;
   sources: SkillSource[];
   favorite: boolean;
-  categoryId: string | null;
+  tagIds: string[];
   note: string;
   warnings: string[];
 }
 
-export interface Category {
+export interface Tag {
   id: string;
   name: string;
+  ruleKey: string | null;
   createdAt: IsoTimestamp;
   updatedAt: IsoTimestamp;
 }
@@ -55,7 +56,8 @@ export interface Category {
 export interface UserSkillState {
   skillId: string;
   favorite: boolean;
-  categoryId: string | null;
+  tagIds: string[];
+  tagsInitialized: boolean;
   note: string;
   updatedAt: IsoTimestamp;
   firstSeenAt: IsoTimestamp;
@@ -64,8 +66,9 @@ export interface UserSkillState {
 }
 
 export interface UserData {
-  version: number;
-  categories: Category[];
+  version: 2;
+  tags: Tag[];
+  disabledRuleKeys: string[];
   skills: Record<string, UserSkillState>;
   updatedAt: IsoTimestamp;
 }
@@ -88,14 +91,14 @@ export interface ScanSnapshot {
 
 export interface InventoryResponse {
   skills: SkillRecord[];
-  categories: Category[];
+  tags: Tag[];
   scan: ScanSnapshot;
   updatedAt: IsoTimestamp;
 }
 
 export interface UpdateSkillStateRequest {
   favorite?: boolean;
-  categoryId?: string | null;
+  tagIds?: string[];
   note?: string;
 }
 
@@ -104,36 +107,36 @@ export interface UpdateSkillStateResponse {
   userState: UserSkillState;
 }
 
-export interface CreateCategoryRequest {
+export interface CreateTagRequest {
   name: string;
 }
 
-export interface CreateCategoryResponse {
-  category: Category;
+export interface CreateTagResponse {
+  tag: Tag;
 }
 
-export interface UpdateCategoryRequest {
+export interface UpdateTagRequest {
   name: string;
 }
 
-export interface UpdateCategoryResponse {
-  category: Category;
+export interface UpdateTagResponse {
+  tag: Tag;
 }
 
-export interface ReorderCategoriesRequest {
-  orderedCategoryIds: string[];
+export interface ReorderTagsRequest {
+  orderedTagIds: string[];
 }
 
-export interface ReorderCategoriesResponse {
-  categories: Category[];
+export interface ReorderTagsResponse {
+  tags: Tag[];
 }
 
-export interface DeleteCategoryRequest {
+export interface DeleteTagRequest {
   confirm: boolean;
 }
 
-export interface DeleteCategoryResponse {
-  deletedCategoryId: string;
+export interface DeleteTagResponse {
+  deletedTagId: string;
   updatedSkillIds: string[];
 }
 

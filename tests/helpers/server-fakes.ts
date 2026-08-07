@@ -29,7 +29,7 @@ export const makeSkill = (
     },
   ],
   favorite: false,
-  categoryId: null,
+  tagIds: [],
   note: '',
   warnings: [],
   ...overrides,

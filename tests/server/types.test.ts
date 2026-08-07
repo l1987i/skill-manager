@@ -1,15 +1,58 @@
+import { spawnSync } from 'node:child_process';
+
 import { describe, expect, it } from 'vitest';
 
 import '../../src/shared/types.js';
 import type {
-  ReorderCategoriesRequest,
-  ReorderCategoriesResponse,
+  ReorderTagsRequest,
+  ReorderTagsResponse,
   SkillRecord,
-  UserSkillState,
+  Tag,
+  UserData,
 } from '../../src/shared/types.js';
 
+type IsExact<T, Expected> =
+  (<Value>() => Value extends T ? 1 : 2) extends <Value>() =>
+    Value extends Expected ? 1 : 2
+    ? true
+    : false;
+
+type UserDataTags = UserData['tags'];
+type DisabledRuleKeys = UserData['disabledRuleKeys'];
+
 describe('shared contracts', () => {
-  it('represents a skill with one discovered source', () => {
+  it('represents the v2 multi-tag data contract', () => {
+    const typecheck = spawnSync(
+      process.execPath,
+      [
+        'node_modules/typescript/bin/tsc',
+        '--noEmit',
+        '--strict',
+        '--skipLibCheck',
+        '--target',
+        'ES2022',
+        '--module',
+        'ESNext',
+        '--moduleResolution',
+        'Bundler',
+        'tests/server/types.test.ts',
+      ],
+      { cwd: process.cwd(), encoding: 'utf8' },
+    );
+
+    expect(typecheck.stdout + typecheck.stderr).toBe('');
+    expect(typecheck.status).toBe(0);
+
+    const now = '2026-08-06T12:00:00.000Z';
+    const versionIsExactlyTwo: IsExact<UserData['version'], 2> = true;
+    const disabledRuleKeys: DisabledRuleKeys = [];
+    const tag: Tag = {
+      id: 'builtin:product-design',
+      name: '产品设计',
+      ruleKey: 'product-design',
+      createdAt: now,
+      updatedAt: now,
+    };
     const skill: SkillRecord = {
       id: 'skill-creator',
       canonicalName: 'skill-creator',
@@ -29,45 +72,39 @@ describe('shared contracts', () => {
         },
       ],
       favorite: false,
-      categoryId: null,
+      tagIds: [tag.id, 'custom:frequent'],
       note: '',
       warnings: [],
     };
-
-    expect(skill.sources).toHaveLength(1);
-  });
-
-  it('retains skill discovery timestamps when a source disappears', () => {
-    const state: UserSkillState = {
-      skillId: 'skill-creator',
-      favorite: false,
-      categoryId: null,
-      note: '',
-      updatedAt: '2026-08-06T12:00:00.000Z',
-      firstSeenAt: '2026-08-01T12:00:00.000Z',
-      lastSeenAt: '2026-08-06T12:00:00.000Z',
-      missingSince: null,
-    };
-
-    expect(state.missingSince).toBeNull();
-  });
-
-  it('represents a category-order mutation', () => {
-    const request: ReorderCategoriesRequest = {
-      orderedCategoryIds: ['favorites', 'development'],
-    };
-    const response: ReorderCategoriesResponse = {
-      categories: [
-        {
-          id: 'favorites',
-          name: 'Favorites',
-          createdAt: '2026-08-06T12:00:00.000Z',
-          updatedAt: '2026-08-06T12:00:00.000Z',
+    const tags: UserDataTags = [tag];
+    const userData: UserData = {
+      version: 2,
+      tags,
+      disabledRuleKeys,
+      skills: {
+        [skill.id]: {
+          skillId: skill.id,
+          favorite: skill.favorite,
+          tagIds: skill.tagIds,
+          tagsInitialized: true,
+          note: skill.note,
+          updatedAt: now,
+          firstSeenAt: now,
+          lastSeenAt: now,
+          missingSince: null,
         },
-      ],
+      },
+      updatedAt: now,
     };
+    const request: ReorderTagsRequest = {
+      orderedTagIds: [tag.id, 'custom:frequent'],
+    };
+    const response: ReorderTagsResponse = { tags: [tag] };
 
-    expect(request.orderedCategoryIds).toHaveLength(2);
-    expect(response.categories).toHaveLength(1);
+    expect(skill.tagIds).toHaveLength(2);
+    expect(versionIsExactlyTwo).toBe(true);
+    expect(userData.version).toBe(2);
+    expect(request.orderedTagIds).toHaveLength(2);
+    expect(response.tags).toEqual([tag]);
   });
 });
