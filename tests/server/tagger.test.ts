@@ -52,6 +52,12 @@ describe('built-in tags', () => {
     expect(new Set(BUILTIN_TAGS.map(({ id }) => id)).size).toBe(29);
     expect(new Set(BUILTIN_TAGS.map(({ ruleKey }) => ruleKey)).size).toBe(29);
     expect(new Set(BUILTIN_TAGS.map(({ name }) => name)).size).toBe(29);
+    expect(Object.isFrozen(BUILTIN_TAG_DEFINITIONS)).toBe(true);
+    expect(
+      BUILTIN_TAG_DEFINITIONS.every((definition) =>
+        Object.isFrozen(definition),
+      ),
+    ).toBe(true);
     expect(Object.isFrozen(BUILTIN_TAGS)).toBe(true);
     expect(BUILTIN_TAGS.every((tag) => Object.isFrozen(tag))).toBe(true);
   });

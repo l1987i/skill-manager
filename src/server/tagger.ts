@@ -1,6 +1,13 @@
 import type { SkillRecord, Tag, UserData } from '../shared/types.js';
 
-export const BUILTIN_TAG_DEFINITIONS = [
+const freezeDefinitionCatalog = <
+  const Catalog extends readonly (readonly unknown[])[],
+>(catalog: Catalog): Catalog => {
+  for (const definition of catalog) Object.freeze(definition);
+  return Object.freeze(catalog);
+};
+
+export const BUILTIN_TAG_DEFINITIONS = freezeDefinitionCatalog([
   ['writing', '写作'],
   ['product-design', '产品设计'],
   ['user-research', '用户研究'],
@@ -30,7 +37,7 @@ export const BUILTIN_TAG_DEFINITIONS = [
   ['audio', '音频'],
   ['prototype', '原型'],
   ['chart', '图表'],
-] as const;
+]);
 
 export type BuiltInRuleKey = (typeof BUILTIN_TAG_DEFINITIONS)[number][0];
 
