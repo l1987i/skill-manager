@@ -226,6 +226,29 @@ describe('UserStore v1 migration and v2 loading', () => {
       });
     },
   );
+
+  it('rejects a migrated custom category occupying a built-in default ID', async () => {
+    const dataPath = await temporaryStorePath();
+    const contents = JSON.stringify({
+      version: 1,
+      categories: [
+        {
+          id: builtInTagId('writing'),
+          name: 'Legacy custom',
+          createdAt: OLD,
+          updatedAt: OLD,
+        },
+      ],
+      skills: {},
+      updatedAt: OLD,
+    });
+    await writeFile(dataPath, contents);
+
+    await expect(new UserStore(dataPath).load()).rejects.toMatchObject({
+      code: 'INVALID_DATA',
+    });
+    expect(await readFile(dataPath, 'utf8')).toBe(contents);
+  });
 });
 
 describe('UserStore v2 strict validation', () => {
@@ -558,6 +581,40 @@ describe('UserStore skill updates and one-time classification', () => {
     expect(data.skills['make-prd']?.tagsInitialized).toBe(true);
   });
 
+  it('uses a migrated built-in category ID as the canonical classifier target', async () => {
+    const dataPath = await temporaryStorePath();
+    await writeFile(
+      dataPath,
+      JSON.stringify({
+        version: 1,
+        categories: [
+          {
+            id: 'legacy-product-design',
+            name: '产品设计',
+            createdAt: OLD,
+            updatedAt: OLD,
+          },
+        ],
+        skills: {
+          'make-prd': {
+            ...legacySkill('legacy-product-design'),
+            skillId: 'make-prd',
+          },
+        },
+        updatedAt: OLD,
+      }),
+    );
+    const store = new UserStore(dataPath, { now: () => new Date(NOW) });
+    await store.load();
+
+    const data = await store.reconcileSeenSkills([makeSkill('make-prd')]);
+    const tagIds = data.skills['make-prd']?.tagIds ?? [];
+    expect(tagIds).toContain('legacy-product-design');
+    expect(tagIds).not.toContain(builtInTagId('product-design'));
+    expect(tagIds.length).toBeGreaterThanOrEqual(2);
+    expect(tagIds.length).toBeLessThanOrEqual(4);
+  });
+
   it('does not recalculate initialized tags after manual changes or metadata updates', async () => {
     const dataPath = await temporaryStorePath();
     const store = new UserStore(dataPath);
@@ -587,32 +644,168 @@ describe('UserStore skill updates and one-time classification', () => {
     expect(data.skills['make-prd']?.tagIds).not.toContain(builtInTagId('writing'));
   });
 
+  const validPluginSkill = makeSkill('plugin-skill', {
+    sources: [
+      {
+        kind: 'plugin',
+        root: '/plugins',
+        path: '/plugins/valid/SKILL.md',
+        healthy: true,
+        warnings: ['source warning'],
+        version: '1.2.3',
+        modifiedAt: NOW,
+        metadata: {
+          label: 'valid',
+          priority: 3,
+          enabled: true,
+          empty: null,
+        },
+        plugin: {
+          name: 'valid-plugin',
+          version: '2.0.0',
+          marketplace: 'openai-api-curated',
+        },
+      },
+    ],
+    warnings: ['skill warning'],
+  });
+
   it.each([
     ['non-array', null],
     ['duplicate IDs', [makeSkill('same'), makeSkill('same')]],
     ['empty ID', [makeSkill('  ')]],
     ['invalid metadata', [{ ...makeSkill('bad'), title: 42 }]],
-    ['invalid plugin metadata', [makeSkill('bad-plugin', {
-      sources: [{
-        kind: 'plugin',
-        root: '/plugins',
-        path: '/plugins/bad/SKILL.md',
-        healthy: true,
-        warnings: [],
-        plugin: {
-          name: 'plugin',
-          version: null,
-          marketplace: 42 as unknown as string,
-        },
-      }],
-    })]],
+    [
+      'unknown source kind',
+      [
+        makeSkill('bad-kind', {
+          sources: [
+            {
+              ...validPluginSkill.sources[0]!,
+              kind: 'unknown' as SkillRecord['sources'][number]['kind'],
+            },
+          ],
+        }),
+      ],
+    ],
+    [
+      'non-string skill warnings',
+      [
+        makeSkill('bad-skill-warnings', {
+          warnings: [42 as unknown as string],
+        }),
+      ],
+    ],
+    [
+      'non-string skill tagIds',
+      [makeSkill('bad-tag-ids', { tagIds: [42 as unknown as string] })],
+    ],
+    [
+      'non-string source warnings',
+      [
+        makeSkill('bad-source-warnings', {
+          sources: [
+            {
+              ...validPluginSkill.sources[0]!,
+              warnings: [42 as unknown as string],
+            },
+          ],
+        }),
+      ],
+    ],
+    [
+      'numeric source version',
+      [
+        makeSkill('bad-version', {
+          sources: [
+            {
+              ...validPluginSkill.sources[0]!,
+              version: 42 as unknown as string,
+            },
+          ],
+        }),
+      ],
+    ],
+    [
+      'numeric modifiedAt',
+      [
+        makeSkill('bad-modified-at', {
+          sources: [
+            {
+              ...validPluginSkill.sources[0]!,
+              modifiedAt: 42 as unknown as string,
+            },
+          ],
+        }),
+      ],
+    ],
+    [
+      'invalid metadata value',
+      [
+        makeSkill('bad-metadata', {
+          sources: [
+            {
+              ...validPluginSkill.sources[0]!,
+              metadata: { invalid: Number.POSITIVE_INFINITY },
+            },
+          ],
+        }),
+      ],
+    ],
+    [
+      'plugin missing version',
+      [
+        makeSkill('missing-plugin-version', {
+          sources: [
+            {
+              ...validPluginSkill.sources[0]!,
+              plugin: {
+                name: 'plugin',
+                marketplace: null,
+              } as SkillRecord['sources'][number]['plugin'],
+            },
+          ],
+        }),
+      ],
+    ],
+    [
+      'plugin missing marketplace',
+      [
+        makeSkill('missing-plugin-marketplace', {
+          sources: [
+            {
+              ...validPluginSkill.sources[0]!,
+              plugin: {
+                name: 'plugin',
+                version: null,
+              } as SkillRecord['sources'][number]['plugin'],
+            },
+          ],
+        }),
+      ],
+    ],
   ])('rejects invalid seen Skill metadata: %s', async (_label, seen) => {
     const dataPath = await temporaryStorePath();
     const store = new UserStore(dataPath);
     await store.load();
+    const contents = await readFile(dataPath, 'utf8');
     await expect(
       store.reconcileSeenSkills(seen as readonly SkillRecord[]),
     ).rejects.toMatchObject({ code: 'VALIDATION_ERROR' });
+    expect(await readFile(dataPath, 'utf8')).toBe(contents);
+  });
+
+  it('accepts a complete valid plugin SkillRecord', async () => {
+    const dataPath = await temporaryStorePath();
+    const store = new UserStore(dataPath);
+    await store.load();
+
+    const data = await store.reconcileSeenSkills([validPluginSkill]);
+
+    expect(data.skills['plugin-skill']).toMatchObject({
+      skillId: 'plugin-skill',
+      tagsInitialized: true,
+    });
   });
 });
 
@@ -740,6 +933,59 @@ describe('UserStore persistence and lifecycle regressions', () => {
       code: 'INVALID_DATA',
     });
     expect(JSON.parse(await readFile(dataPath, 'utf8'))).toEqual(data);
+  });
+
+  it('rejects an enabled built-in name conflict before writing ensured tags', async () => {
+    const dataPath = await temporaryStorePath();
+    const data = makeV2({
+      tags: [
+        {
+          id: 'custom-writing',
+          name: '写作',
+          ruleKey: null,
+          createdAt: OLD,
+          updatedAt: OLD,
+        },
+      ],
+    });
+    const contents = `${JSON.stringify(data, null, 2)}\n`;
+    await writeFile(dataPath, contents);
+    const store = new UserStore(dataPath);
+    await store.load();
+
+    await expect(
+      store.reconcileSeenSkills([makeSkill('unknown')]),
+    ).rejects.toMatchObject({ code: 'INVALID_DATA' });
+    expect(await readFile(dataPath, 'utf8')).toBe(contents);
+    expect((await store.load()).tags).toEqual(data.tags);
+  });
+
+  it('allows a custom built-in name when that rule is disabled', async () => {
+    const dataPath = await temporaryStorePath();
+    const data = makeV2({
+      tags: [
+        {
+          id: 'custom-writing',
+          name: '写作',
+          ruleKey: null,
+          createdAt: OLD,
+          updatedAt: OLD,
+        },
+      ],
+      disabledRuleKeys: ['writing'],
+    });
+    await writeFile(dataPath, JSON.stringify(data));
+    const store = new UserStore(dataPath);
+    await store.load();
+
+    const reconciled = await store.reconcileSeenSkills([makeSkill('unknown')]);
+
+    expect(reconciled.tags.filter(({ name }) => name === '写作')).toEqual(
+      data.tags,
+    );
+    expect(reconciled.tags.some(({ ruleKey }) => ruleKey === 'writing')).toBe(
+      false,
+    );
   });
 
   it('uses null-prototype skill maps and owner-only file permissions', async () => {

@@ -97,7 +97,7 @@ export class UserStore {
         });
       }
       const now = this.#timestamp();
-      const emptyData = ensureBuiltInTags(
+      const emptyData = ensureValidBuiltInTags(
         {
           version: STORE_VERSION,
           tags: [],
@@ -265,14 +265,7 @@ export class UserStore {
     return this.#mutate((data) => {
       validateSeenSkills(seenSkills);
       const now = this.#timestamp(data);
-      let ensured: UserData;
-      try {
-        ensured = ensureBuiltInTags(data, now);
-      } catch (error) {
-        throw new StoreError('INVALID_DATA', 'Could not ensure built-in tags', {
-          cause: error,
-        });
-      }
+      const ensured = ensureValidBuiltInTags(data, now);
       data.tags = ensured.tags;
       const nowMs = Date.parse(now);
       for (const [skillId, state] of Object.entries(data.skills)) {
@@ -354,8 +347,9 @@ export class UserStore {
       this.#loadedData();
       const draft = await this.#readExistingData();
       const result = mutation(draft);
-      await this.#writeData(draft);
-      this.#data = draft;
+      const validatedDraft = validateUserData(draft);
+      await this.#writeData(validatedDraft);
+      this.#data = validatedDraft;
       return structuredClone(result);
     });
   }
@@ -690,7 +684,13 @@ function validateSeenSkills(
     if (!isRecord(candidate)) {
       throw new StoreError('VALIDATION_ERROR', 'Seen skill must be an object');
     }
-    const stringFields = ['id', 'canonicalName', 'title', 'description'] as const;
+    const stringFields = [
+      'id',
+      'canonicalName',
+      'title',
+      'description',
+      'note',
+    ] as const;
     if (
       stringFields.some((field) => typeof candidate[field] !== 'string') ||
       (candidate.id as string).trim().length === 0 ||
@@ -698,10 +698,9 @@ function validateSeenSkills(
       typeof candidate.prompt.text !== 'string' ||
       typeof candidate.prompt.generated !== 'boolean' ||
       !Array.isArray(candidate.sources) ||
-      !Array.isArray(candidate.tagIds) ||
-      !Array.isArray(candidate.warnings) ||
-      typeof candidate.favorite !== 'boolean' ||
-      typeof candidate.note !== 'string'
+      !isStringArray(candidate.tagIds) ||
+      !isStringArray(candidate.warnings) ||
+      typeof candidate.favorite !== 'boolean'
     ) {
       throw new StoreError(
         'VALIDATION_ERROR',
@@ -712,28 +711,21 @@ function validateSeenSkills(
       if (
         !isRecord(source) ||
         typeof source.kind !== 'string' ||
+        !SOURCE_KINDS.has(source.kind) ||
         typeof source.root !== 'string' ||
         typeof source.path !== 'string' ||
         typeof source.healthy !== 'boolean' ||
-        !Array.isArray(source.warnings)
+        !isStringArray(source.warnings) ||
+        !isValidOptionalNullableString(source, 'version') ||
+        !isValidOptionalTimestamp(source, 'modifiedAt') ||
+        !isValidOptionalSourceMetadata(source)
       ) {
         throw new StoreError(
           'VALIDATION_ERROR',
           'Seen skill source metadata is invalid',
         );
       }
-      if (
-        source.plugin !== undefined &&
-        source.plugin !== null &&
-        (!isRecord(source.plugin) ||
-          typeof source.plugin.name !== 'string' ||
-          (source.plugin.version !== undefined &&
-            source.plugin.version !== null &&
-            typeof source.plugin.version !== 'string') ||
-          (source.plugin.marketplace !== undefined &&
-            source.plugin.marketplace !== null &&
-            typeof source.plugin.marketplace !== 'string'))
-      ) {
+      if (!isValidOptionalPlugin(source)) {
         throw new StoreError(
           'VALIDATION_ERROR',
           'Seen skill plugin metadata is invalid',
@@ -746,6 +738,72 @@ function validateSeenSkills(
     }
     seenIds.add(id);
   }
+}
+
+const SOURCE_KINDS: ReadonlySet<string> = new Set([
+  'codex',
+  'agents',
+  'cc-switch',
+  'plugin',
+  'custom',
+]);
+
+function isStringArray(value: unknown): value is string[] {
+  return Array.isArray(value) && value.every((item) => typeof item === 'string');
+}
+
+function isValidOptionalNullableString(
+  value: Record<string, unknown>,
+  key: string,
+): boolean {
+  if (!Object.hasOwn(value, key)) return true;
+  return value[key] === null || typeof value[key] === 'string';
+}
+
+function isValidOptionalTimestamp(
+  value: Record<string, unknown>,
+  key: string,
+): boolean {
+  if (!Object.hasOwn(value, key)) return true;
+  const timestamp = value[key];
+  return timestamp === null || isIsoTimestamp(timestamp);
+}
+
+function isValidOptionalSourceMetadata(
+  source: Record<string, unknown>,
+): boolean {
+  if (!Object.hasOwn(source, 'metadata')) return true;
+  if (!isRecord(source.metadata)) return false;
+  return Object.values(source.metadata).every(
+    (value) =>
+      value === null ||
+      typeof value === 'string' ||
+      typeof value === 'boolean' ||
+      (typeof value === 'number' && Number.isFinite(value)),
+  );
+}
+
+function isValidOptionalPlugin(source: Record<string, unknown>): boolean {
+  if (!Object.hasOwn(source, 'plugin')) return true;
+  if (source.plugin === null) return true;
+  if (!isRecord(source.plugin)) return false;
+  return (
+    typeof source.plugin.name === 'string' &&
+    Object.hasOwn(source.plugin, 'version') &&
+    (source.plugin.version === null ||
+      typeof source.plugin.version === 'string') &&
+    Object.hasOwn(source.plugin, 'marketplace') &&
+    (source.plugin.marketplace === null ||
+      typeof source.plugin.marketplace === 'string')
+  );
+}
+
+function isIsoTimestamp(value: unknown): value is string {
+  return (
+    typeof value === 'string' &&
+    Number.isFinite(Date.parse(value)) &&
+    new Date(value).toISOString() === value
+  );
 }
 
 async function syncDirectory(directory: string): Promise<void> {
@@ -1011,7 +1069,7 @@ function migrateLegacyUserData(data: LegacyUserData, now: string): UserData {
       missingSince: state.missingSince,
     };
   }
-  return ensureBuiltInTags(
+  return ensureValidBuiltInTags(
     {
       version: 2,
       tags,
@@ -1021,6 +1079,19 @@ function migrateLegacyUserData(data: LegacyUserData, now: string): UserData {
     },
     now,
   );
+}
+
+function ensureValidBuiltInTags(data: UserData, now: string): UserData {
+  try {
+    return validateUserData(ensureBuiltInTags(data, now));
+  } catch (error) {
+    if (error instanceof StoreError && error.code === 'INVALID_DATA') {
+      throw error;
+    }
+    throw new StoreError('INVALID_DATA', 'Could not ensure valid built-in tags', {
+      cause: error,
+    });
+  }
 }
 
 function validatePersistedSkills(
