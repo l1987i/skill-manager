@@ -134,6 +134,7 @@ describe('filterSkills', () => {
     ['source kind', 'CC-SWITCH'],
     ['中文来源名', '插件'],
     ['备注', 'PRD 前使用'],
+    ['NFKC 全角字符', 'ＰＲＤ　前使用'],
     ['prompt', '确认目标'],
   ])('searches %s with normalized text', (_field, query) => {
     const skill = makeSkill({
@@ -166,6 +167,21 @@ describe('filterSkills', () => {
         tagNames: { product: '产品 策划' },
       }).map(({ id }) => id),
     ).toEqual(['match']);
+  });
+
+  it('does not search inherited properties for missing tag names', () => {
+    const skills = [
+      makeSkill({ id: 'constructor', tagIds: ['constructor'] }),
+      makeSkill({ id: 'to-string', tagIds: ['toString'] }),
+    ];
+
+    expect(
+      filterSkills(skills, {
+        ...baseFilters,
+        query: 'native code',
+        tagNames: {},
+      }),
+    ).toEqual([]);
   });
 });
 
@@ -202,6 +218,22 @@ describe('deriveInventoryCounts', () => {
       healthy: 1,
       warning: 1,
     });
+  });
+
+  it('counts undeclared prototype-key tag IDs as numbers', () => {
+    const counts = deriveInventoryCounts(
+      [
+        makeSkill({
+          tagIds: ['__proto__', 'constructor', 'toString'],
+        }),
+      ],
+      [],
+    );
+
+    for (const tagId of ['__proto__', 'constructor', 'toString']) {
+      expect(typeof counts.tags[tagId]).toBe('number');
+      expect(counts.tags[tagId]).toBe(1);
+    }
   });
 });
 
@@ -291,6 +323,33 @@ describe('deriveFacetCounts', () => {
       }),
     ).toMatchObject({ all: 4, favorites: 3, untagged: 1 });
   });
+
+  it('returns correct facet counts for prototype-key tag IDs', () => {
+    const specialTags = [
+      makeTag('__proto__', '原型'),
+      makeTag('constructor', '构造器'),
+      makeTag('toString', '字符串化'),
+    ];
+    const specialSkills = [
+      makeSkill({
+        tagIds: ['__proto__', 'constructor', 'toString'],
+      }),
+    ];
+
+    const inventoryCounts = deriveInventoryCounts(specialSkills, specialTags);
+    const facetCounts = deriveFacetCounts(
+      specialSkills,
+      specialTags,
+      baseFilters,
+    );
+
+    expect(Object.getPrototypeOf(inventoryCounts.tags)).toBeNull();
+    expect(Object.getPrototypeOf(facetCounts.tags)).toBeNull();
+    for (const tagId of ['__proto__', 'constructor', 'toString']) {
+      expect(inventoryCounts.tags[tagId]).toBe(1);
+      expect(facetCounts.tags[tagId]).toBe(1);
+    }
+  });
 });
 
 describe('inventory preferences', () => {
@@ -339,6 +398,18 @@ describe('inventory preferences', () => {
       scope: 'all',
       selectedTagIds: ['a', 'b'],
     });
+  });
+
+  it('keeps loaded array preferences isolated from defaults and later loads', () => {
+    const storage = { getItem: () => null };
+    const first = loadPreferences(storage);
+
+    first.health.push('warning');
+    first.selectedTagIds.push('mutated');
+
+    expect(DEFAULT_PREFERENCES.health).toEqual([]);
+    expect(DEFAULT_PREFERENCES.selectedTagIds).toEqual([]);
+    expect(loadPreferences(storage)).toEqual(DEFAULT_PREFERENCES);
   });
 
   it.each([
@@ -391,6 +462,14 @@ describe('inventory preferences', () => {
       health: [],
       scope: 'all',
       selectedTagIds: [1],
+    }),
+    JSON.stringify({
+      version: 2,
+      view: 'grid',
+      source: null,
+      health: [],
+      scope: 'all',
+      selectedTagIds: [''],
     }),
   ])('falls back for an invalid v2 value %#', (raw) => {
     expect(loadPreferences({ getItem: () => raw })).toEqual(
@@ -464,18 +543,25 @@ describe('inventory preferences', () => {
     expect(loadPreferences(storage)).toEqual(DEFAULT_PREFERENCES);
   });
 
-  it('falls back when legacy preferences are malformed', () => {
+  it.each([
+    {
+      version: 1,
+      view: 'grid',
+      sources: ['unknown'],
+      health: [],
+      collection: { kind: 'all' },
+    },
+    {
+      version: 1,
+      view: 'grid',
+      sources: [],
+      health: [],
+      collection: { kind: 'category', categoryId: '' },
+    },
+  ])('falls back when legacy preferences are malformed', (legacy) => {
     const storage = {
       getItem: (key: string) =>
-        key === LEGACY_PREFERENCES_KEY
-          ? JSON.stringify({
-              version: 1,
-              view: 'grid',
-              sources: ['unknown'],
-              health: [],
-              collection: { kind: 'all' },
-            })
-          : null,
+        key === LEGACY_PREFERENCES_KEY ? JSON.stringify(legacy) : null,
     };
 
     expect(loadPreferences(storage)).toEqual(DEFAULT_PREFERENCES);

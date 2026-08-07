@@ -1,12 +1,12 @@
 import type { SkillRecord, SourceKind, Tag } from '../shared/types.js';
 
-const SOURCE_KINDS = [
-  'codex',
-  'agents',
-  'cc-switch',
-  'plugin',
-  'custom',
-] as const satisfies readonly SourceKind[];
+const SOURCE_KIND_RECORD = {
+  codex: true,
+  agents: true,
+  'cc-switch': true,
+  plugin: true,
+  custom: true,
+} as const satisfies Record<SourceKind, true>;
 
 const SOURCE_SEARCH_LABELS: Record<SourceKind, string> = {
   codex: 'Codex',
@@ -77,10 +77,27 @@ export const skillHasWarning = (skill: SkillRecord): boolean =>
   );
 
 const matchesScope = (skill: SkillRecord, scope: ScopeFilter): boolean => {
-  if (scope === 'favorites') return skill.favorite;
-  if (scope === 'untagged') return skill.tagIds.length === 0;
-  return true;
+  switch (scope) {
+    case 'all':
+      return true;
+    case 'favorites':
+      return skill.favorite;
+    case 'untagged':
+      return skill.tagIds.length === 0;
+    default: {
+      const exhaustiveScope: never = scope;
+      throw new Error(`Unknown inventory scope: ${exhaustiveScope}`);
+    }
+  }
 };
+
+const getTagName = (
+  tagNames: Readonly<Record<string, string>> | undefined,
+  tagId: string,
+): string =>
+  tagNames !== undefined && Object.hasOwn(tagNames, tagId)
+    ? (tagNames[tagId] ?? '')
+    : '';
 
 export const filterSkills = (
   skills: readonly SkillRecord[],
@@ -114,7 +131,7 @@ export const filterSkills = (
         skill.description,
         skill.prompt.text,
         skill.note,
-        ...skill.tagIds.map((tagId) => filters.tagNames?.[tagId] ?? ''),
+        ...skill.tagIds.map((tagId) => getTagName(filters.tagNames, tagId)),
         ...skill.sources.flatMap(({ kind }) => [kind, SOURCE_SEARCH_LABELS[kind]]),
       ].join(' '),
     ).includes(query);
@@ -125,14 +142,14 @@ export const deriveInventoryCounts = (
   skills: readonly SkillRecord[],
   tags: readonly Tag[],
 ): InventoryCounts => {
+  const tagCounts = Object.create(null) as Record<string, number>;
+  for (const { id } of tags) tagCounts[id] = 0;
+
   const counts: InventoryCounts = {
     all: skills.length,
     favorites: 0,
     untagged: 0,
-    tags: Object.fromEntries(tags.map(({ id }) => [id, 0])) as Record<
-      string,
-      number
-    >,
+    tags: tagCounts,
     sources: { codex: 0, agents: 0, 'cc-switch': 0, plugin: 0, custom: 0 },
     healthy: 0,
     warning: 0,
@@ -170,18 +187,16 @@ export const deriveFacetCounts = (
     filterSkills(skills, { ...filters, health: [] }),
     tags,
   );
-  const tagCounts = Object.fromEntries(
-    tags.map(({ id }) => {
-      const selectedTagIds = filters.selectedTagIds.filter(
-        (selectedId) => selectedId !== id,
-      );
-      const count = filterSkills(skills, {
-        ...filters,
-        selectedTagIds,
-      }).filter((skill) => skill.tagIds.includes(id)).length;
-      return [id, count];
-    }),
-  ) as Record<string, number>;
+  const tagCounts = Object.create(null) as Record<string, number>;
+  for (const { id } of tags) {
+    const selectedTagIds = filters.selectedTagIds.filter(
+      (selectedId) => selectedId !== id,
+    );
+    tagCounts[id] = filterSkills(skills, {
+      ...filters,
+      selectedTagIds,
+    }).filter((skill) => skill.tagIds.includes(id)).length;
+  }
 
   return {
     ...scopeCounts,
@@ -196,7 +211,7 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null;
 
 const isSourceKind = (value: unknown): value is SourceKind =>
-  typeof value === 'string' && SOURCE_KINDS.some((kind) => kind === value);
+  typeof value === 'string' && Object.hasOwn(SOURCE_KIND_RECORD, value);
 
 const isHealthFilter = (value: unknown): value is HealthFilter =>
   value === 'healthy' || value === 'warning';
@@ -206,6 +221,9 @@ const isScopeFilter = (value: unknown): value is ScopeFilter =>
 
 const isStringArray = (value: unknown): value is string[] =>
   Array.isArray(value) && value.every((item) => typeof item === 'string');
+
+const isNonEmptyStringArray = (value: unknown): value is string[] =>
+  isStringArray(value) && value.every((item) => item.length > 0);
 
 const parseV2Preferences = (raw: string): InventoryPreferences => {
   try {
@@ -218,7 +236,7 @@ const parseV2Preferences = (raw: string): InventoryPreferences => {
       !Array.isArray(value.health) ||
       !value.health.every(isHealthFilter) ||
       !isScopeFilter(value.scope) ||
-      !isStringArray(value.selectedTagIds)
+      !isNonEmptyStringArray(value.selectedTagIds)
     ) {
       return defaultPreferences();
     }
@@ -278,7 +296,7 @@ const parseLegacyPreferences = (raw: string): InventoryPreferences => {
     if (collection === undefined) return defaultPreferences();
 
     const sources = [...new Set(value.sources)];
-    const source = sources.length === 1 ? sources[0] : null;
+    const source = sources.length === 1 ? (sources[0] ?? null) : null;
     const scope: ScopeFilter =
       collection.kind === 'favorites'
         ? 'favorites'
