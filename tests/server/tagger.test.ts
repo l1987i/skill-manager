@@ -1,0 +1,249 @@
+import { describe, expect, it } from 'vitest';
+
+import {
+  BUILTIN_TAG_DEFINITIONS,
+  BUILTIN_TAGS,
+  builtInTagId,
+  classifySkillRules,
+  ensureBuiltInTags,
+} from '../../src/server/tagger.js';
+import type { SkillRecord, UserData } from '../../src/shared/types.js';
+
+const NOW = '2026-08-07T00:00:00.000Z';
+
+const makeSkill = (
+  id: string,
+  overrides: Partial<SkillRecord> = {},
+): SkillRecord => ({
+  id,
+  canonicalName: id,
+  title: id,
+  description: '',
+  prompt: { text: '', generated: false },
+  sources: [
+    {
+      kind: 'custom',
+      root: '/skills',
+      path: `/skills/${id}/SKILL.md`,
+      healthy: true,
+      warnings: [],
+    },
+  ],
+  favorite: false,
+  tagIds: [],
+  note: '',
+  warnings: [],
+  ...overrides,
+});
+
+const makeData = (overrides: Partial<UserData> = {}): UserData => ({
+  version: 2,
+  tags: [],
+  disabledRuleKeys: [],
+  skills: {},
+  updatedAt: '2026-08-06T00:00:00.000Z',
+  ...overrides,
+});
+
+describe('built-in tags', () => {
+  it('defines exactly 29 unique IDs, rule keys, and names', () => {
+    expect(BUILTIN_TAG_DEFINITIONS).toHaveLength(29);
+    expect(BUILTIN_TAGS).toHaveLength(29);
+    expect(new Set(BUILTIN_TAGS.map(({ id }) => id)).size).toBe(29);
+    expect(new Set(BUILTIN_TAGS.map(({ ruleKey }) => ruleKey)).size).toBe(29);
+    expect(new Set(BUILTIN_TAGS.map(({ name }) => name)).size).toBe(29);
+  });
+
+  it('builds stable IDs from rule keys', () => {
+    expect(builtInTagId('product-design')).toBe('builtin:product-design');
+    expect(builtInTagId('product-design')).toBe('builtin:product-design');
+  });
+});
+
+describe('classifySkillRules', () => {
+  it.each([
+    [
+      'platform',
+      makeSkill('figma-library', {
+        description: 'Build Figma variables, components, and visual design tokens.',
+        sources: [
+          {
+            kind: 'plugin',
+            root: '/plugins',
+            path: '/plugins/design/figma-library/SKILL.md',
+            healthy: true,
+            warnings: [],
+            plugin: {
+              name: 'figma-tools',
+              version: '1.0.0',
+              marketplace: 'openai-api-curated',
+            },
+          },
+        ],
+      }),
+      'figma',
+    ],
+    [
+      'artifact',
+      makeSkill('deck-builder', {
+        title: 'Presentation builder',
+        description: 'Create and edit PowerPoint slide decks.',
+      }),
+      'presentation',
+    ],
+    [
+      'core task',
+      makeSkill('interview-planner', {
+        description: 'Plan user interviews and synthesize customer research.',
+        prompt: { text: 'Create a user research plan.', generated: false },
+      }),
+      'user-research',
+    ],
+  ])('recognizes %s signals with stable 2-4 rule output', (_, skill, expected) => {
+    const first = classifySkillRules(skill);
+    const second = classifySkillRules(skill);
+
+    expect(first).toEqual(second);
+    expect(first.length).toBeGreaterThanOrEqual(2);
+    expect(first.length).toBeLessThanOrEqual(4);
+    expect(first).toContain(expected);
+  });
+
+  it.each([
+    [
+      'platform',
+      makeSkill('design-tool', { description: 'Figma visual design' }),
+      ['figma', 'visual-design'],
+    ],
+    [
+      'artifact',
+      makeSkill('authoring', { description: 'Writing document' }),
+      ['document', 'writing'],
+    ],
+    [
+      'core task',
+      makeSkill('discovery', { description: 'User research writing' }),
+      ['user-research', 'writing'],
+    ],
+  ])('ranks explicit %s signals above generic terms', (_, skill, expected) => {
+    expect(classifySkillRules(skill).slice(0, 2)).toEqual(expected);
+  });
+
+  it('calibrates known ambiguous Skills exactly', () => {
+    expect(classifySkillRules(makeSkill('make-prd'))).toEqual([
+      'product-design',
+      'writing',
+      'document',
+    ]);
+    expect(classifySkillRules(makeSkill('obsidian-markdown'))).toEqual([
+      'knowledge-management',
+      'obsidian',
+      'document',
+    ]);
+  });
+
+  it('uses normalized canonical metadata and plugin context', () => {
+    const skill = makeSkill('opaque-id', {
+      canonicalName: '  FIGMA-CODE-CONNECT  ',
+      title: 'Component mapping',
+      sources: [
+        {
+          kind: 'plugin',
+          root: '/plugins',
+          path: '/plugins/code-connect/SKILL.md',
+          healthy: true,
+          warnings: [],
+          plugin: {
+            name: 'Ｆｉｇｍａ',
+            version: null,
+            marketplace: 'OpenAI API Curated',
+          },
+        },
+      ],
+    });
+
+    expect(classifySkillRules(skill)).toContain('figma');
+  });
+
+  it('gives a vague unknown Skill a deterministic two-rule fallback', () => {
+    const skill = makeSkill('unknown', { title: '', canonicalName: '' });
+
+    expect(classifySkillRules(skill)).toEqual([
+      'automation',
+      'project-collaboration',
+    ]);
+  });
+
+  it('treats object prototype names as ordinary unknown Skill identities', () => {
+    expect(classifySkillRules(makeSkill('__proto__'))).toEqual([
+      'automation',
+      'project-collaboration',
+    ]);
+  });
+
+  it('fully excludes disabled and unknown rules while preserving stable fallback', () => {
+    const skill = makeSkill('make-prd');
+    const result = classifySkillRules(skill, [
+      'product-design',
+      'writing',
+      'not-a-built-in-rule',
+    ]);
+
+    expect(result).not.toContain('product-design');
+    expect(result).not.toContain('writing');
+    expect(result).not.toContain('not-a-built-in-rule');
+    expect(result).toEqual(['document', 'automation']);
+  });
+
+  it('returns only the remaining enabled rules when almost all are disabled', () => {
+    const enabled = 'chart';
+    const disabled = BUILTIN_TAGS.map(({ ruleKey }) => ruleKey).filter(
+      (ruleKey) => ruleKey !== enabled,
+    );
+
+    expect(classifySkillRules(makeSkill('unknown'), disabled)).toEqual([enabled]);
+  });
+});
+
+describe('ensureBuiltInTags', () => {
+  it('creates missing tags in catalog order and skips disabled rules', () => {
+    const data = makeData({ disabledRuleKeys: ['writing', 'unknown-rule'] });
+    const result = ensureBuiltInTags(data, NOW);
+
+    expect(result.tags).toHaveLength(28);
+    expect(result.tags[0]).toEqual({
+      id: 'builtin:product-design',
+      ruleKey: 'product-design',
+      name: '产品设计',
+      createdAt: NOW,
+      updatedAt: NOW,
+    });
+    expect(result.tags.some(({ ruleKey }) => ruleKey === 'writing')).toBe(false);
+  });
+
+  it('preserves existing order and treats a legacy ID with the same rule as canonical', () => {
+    const legacy = {
+      id: 'legacy:migrated-product-design',
+      ruleKey: 'product-design',
+      name: '产品设计（已迁移）',
+      createdAt: '2026-08-01T00:00:00.000Z',
+      updatedAt: '2026-08-02T00:00:00.000Z',
+    };
+    const custom = {
+      id: 'custom:team',
+      ruleKey: null,
+      name: '团队自定义',
+      createdAt: '2026-08-01T00:00:00.000Z',
+      updatedAt: '2026-08-01T00:00:00.000Z',
+    };
+    const result = ensureBuiltInTags(makeData({ tags: [custom, legacy] }), NOW);
+
+    expect(result.tags.slice(0, 2)).toEqual([custom, legacy]);
+    expect(
+      result.tags.filter(({ ruleKey }) => ruleKey === 'product-design'),
+    ).toEqual([legacy]);
+    expect(result.tags.some(({ id }) => id === 'builtin:product-design')).toBe(
+      false,
+    );
+  });
+});
