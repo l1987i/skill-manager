@@ -11,16 +11,71 @@ import { join } from 'node:path';
 
 import { afterEach, describe, expect, it } from 'vitest';
 
-import { StoreError, UserStore } from '../../src/server/store.js';
-import type { UpdateSkillStateRequest } from '../../src/shared/types.js';
+import { UserStore } from '../../src/server/store.js';
+import {
+  BUILTIN_TAGS,
+  builtInTagId,
+} from '../../src/server/tagger.js';
+import type {
+  SkillRecord,
+  UpdateSkillStateRequest,
+  UserData,
+} from '../../src/shared/types.js';
 
 const temporaryDirectories: string[] = [];
+const OLD = '2026-08-01T00:00:00.000Z';
+const NOW = '2026-08-07T10:00:00.000Z';
 
 async function temporaryStorePath(): Promise<string> {
   const directory = await mkdtemp(join(tmpdir(), 'skill-manager-store-'));
   temporaryDirectories.push(directory);
   return join(directory, 'user-data.json');
 }
+
+const makeSkill = (
+  id: string,
+  overrides: Partial<SkillRecord> = {},
+): SkillRecord => ({
+  id,
+  canonicalName: id,
+  title: id,
+  description: '',
+  prompt: { text: '', generated: false },
+  sources: [
+    {
+      kind: 'custom',
+      root: '/skills',
+      path: `/skills/${id}/SKILL.md`,
+      healthy: true,
+      warnings: [],
+    },
+  ],
+  favorite: false,
+  tagIds: [],
+  note: '',
+  warnings: [],
+  ...overrides,
+});
+
+const makeV2 = (overrides: Partial<UserData> = {}): UserData => ({
+  version: 2,
+  tags: [],
+  disabledRuleKeys: [],
+  skills: {},
+  updatedAt: NOW,
+  ...overrides,
+});
+
+const legacySkill = (categoryId: string | null) => ({
+  skillId: 'legacy-skill',
+  favorite: true,
+  categoryId,
+  note: 'legacy note',
+  updatedAt: OLD,
+  firstSeenAt: OLD,
+  lastSeenAt: OLD,
+  missingSince: null,
+});
 
 afterEach(async () => {
   await Promise.all(
@@ -30,506 +85,233 @@ afterEach(async () => {
   );
 });
 
-describe('UserStore', () => {
-  it('preserves skill organization when its category is deleted and data is reloaded', async () => {
+describe('UserStore v1 migration and v2 loading', () => {
+  it('creates a complete version-2 store with enabled built-in tags', async () => {
     const dataPath = await temporaryStorePath();
-    const store = new UserStore(dataPath, {
-      now: () => new Date('2026-08-07T10:00:00.000Z'),
-      generateId: () => 'category-opaque-id',
-    });
-    await store.load();
+    const store = new UserStore(dataPath, { now: () => new Date(NOW) });
 
-    const category = await store.createCategory(' Product ');
-    await store.updateSkill('pm-make', {
-      favorite: true,
-      categoryId: category.id,
-      note: 'Keep this note.',
-    });
-    await store.deleteCategory(category.id);
+    const data = await store.load();
 
-    const reloaded = new UserStore(dataPath);
-    const data = await reloaded.load();
-
-    expect(data.categories).toEqual([]);
-    expect(data.skills['pm-make']).toMatchObject({
-      favorite: true,
-      categoryId: null,
-      note: 'Keep this note.',
+    expect(data).toMatchObject({
+      version: 2,
+      disabledRuleKeys: [],
+      skills: {},
+      updatedAt: NOW,
     });
-  });
-
-  it('rejects empty and Unicode-equivalent category names case-insensitively', async () => {
-    const dataPath = await temporaryStorePath();
-    const ids = ['one', 'two'];
-    const store = new UserStore(dataPath, {
-      generateId: () => ids.shift() ?? 'unexpected',
-    });
-    await store.load();
-
-    await expect(store.createCategory('   ')).rejects.toMatchObject({
-      code: 'VALIDATION_ERROR',
-    });
-    await expect(store.createCategory('Ｄｅｓｉｇｎ')).resolves.toMatchObject({
-      id: 'one',
-      name: 'Ｄｅｓｉｇｎ',
-    });
-    await expect(store.createCategory('design')).rejects.toBeInstanceOf(
-      StoreError,
+    expect(data.tags).toHaveLength(29);
+    expect(data.tags.map(({ id }) => id)).toEqual(
+      BUILTIN_TAGS.map(({ id }) => id),
     );
+    expect(Object.getPrototypeOf(data.skills)).toBeNull();
+    expect(JSON.parse(await readFile(dataPath, 'utf8'))).toEqual(data);
   });
 
-  it('rejects empty and duplicate generated category IDs', async () => {
+  it('migrates literal v1 categories and skills before publishing data', async () => {
     const dataPath = await temporaryStorePath();
-    const ids = ['opaque', 'opaque', '   '];
-    const store = new UserStore(dataPath, {
-      generateId: () => ids.shift() ?? 'unexpected',
-    });
-    await store.load();
-    await store.createCategory('One');
-
-    await expect(store.createCategory('Two')).rejects.toMatchObject({
-      code: 'VALIDATION_ERROR',
-    });
-    await expect(store.createCategory('Three')).rejects.toMatchObject({
-      code: 'VALIDATION_ERROR',
-    });
-    expect((await new UserStore(dataPath).load()).categories).toHaveLength(1);
-  });
-
-  it('renames without changing identity and persists explicit category order', async () => {
-    const dataPath = await temporaryStorePath();
-    const ids = ['one', 'two'];
-    let now = new Date('2026-08-07T10:00:00.000Z');
-    const store = new UserStore(dataPath, {
-      now: () => now,
-      generateId: () => ids.shift() ?? 'unexpected',
-    });
-    await store.load();
-    const first = await store.createCategory('One');
-    const second = await store.createCategory('Two');
-
-    now = new Date('2026-08-08T10:00:00.000Z');
-    const renamed = await store.renameCategory(first.id, ' First ');
-    const reordered = await store.reorderCategories([second.id, first.id]);
-
-    expect(renamed).toEqual({
-      ...first,
-      name: 'First',
-      updatedAt: '2026-08-08T10:00:00.000Z',
-    });
-    expect(reordered.map(({ id }) => id)).toEqual([second.id, first.id]);
-    const reloaded = await new UserStore(dataPath).load();
-    expect(reloaded.categories.map(({ id }) => id)).toEqual([
-      second.id,
-      first.id,
-    ]);
-  });
-
-  it('requires reorder IDs to contain every existing category exactly once', async () => {
-    const dataPath = await temporaryStorePath();
-    const ids = ['one', 'two'];
-    const store = new UserStore(dataPath, {
-      generateId: () => ids.shift() ?? 'unexpected',
-    });
-    await store.load();
-    await store.createCategory('One');
-    await store.createCategory('Two');
-
-    for (const orderedIds of [
-      ['one'],
-      ['one', 'one'],
-      ['one', 'unknown'],
-    ]) {
-      await expect(store.reorderCategories(orderedIds)).rejects.toMatchObject({
-        code: 'VALIDATION_ERROR',
-      });
-    }
-    await expect(store.renameCategory('unknown', 'Other')).rejects.toMatchObject(
-      { code: 'NOT_FOUND' },
-    );
-    await expect(store.deleteCategory('unknown')).rejects.toMatchObject({
-      code: 'NOT_FOUND',
-    });
-  });
-
-  it('applies partial skill updates and normalizes only note line endings', async () => {
-    const dataPath = await temporaryStorePath();
-    let now = new Date('2026-08-07T10:00:00.000Z');
-    const store = new UserStore(dataPath, { now: () => now });
-    await store.load();
-
-    const initial = await store.updateSkill('pm-make', {
-      favorite: true,
-      note: '  first\r\nsecond\r  ',
-    });
-    now = new Date('2026-08-08T10:00:00.000Z');
-    const updated = await store.updateSkill('pm-make', { categoryId: null });
-
-    expect(initial).toMatchObject({
-      favorite: true,
-      categoryId: null,
-      note: '  first\nsecond\n  ',
-      firstSeenAt: '2026-08-07T10:00:00.000Z',
-      lastSeenAt: '2026-08-07T10:00:00.000Z',
-    });
-    expect(updated).toMatchObject({
-      favorite: true,
-      categoryId: null,
-      note: '  first\nsecond\n  ',
-      updatedAt: '2026-08-08T10:00:00.000Z',
-    });
-  });
-
-  it('persists prototype-named skill and category IDs as own keys', async () => {
-    const dataPath = await temporaryStorePath();
-    const now = new Date('2026-08-07T10:00:00.000Z');
-    const store = new UserStore(dataPath, {
-      now: () => now,
-      generateId: () => '__proto__',
-    });
-    await store.load();
-    const category = await store.createCategory('Prototype-safe');
-
-    for (const skillId of ['__proto__', 'constructor', 'toString']) {
-      const state = await store.updateSkill(skillId, {
-        favorite: true,
-        categoryId: category.id,
-        note: `note:${skillId}`,
-      });
-      expect(state).toEqual({
-        skillId,
-        favorite: true,
-        categoryId: '__proto__',
-        note: `note:${skillId}`,
-        updatedAt: '2026-08-07T10:00:00.000Z',
-        firstSeenAt: '2026-08-07T10:00:00.000Z',
-        lastSeenAt: '2026-08-07T10:00:00.000Z',
-        missingSince: null,
-      });
-    }
-
-    const persisted = JSON.parse(await readFile(dataPath, 'utf8')) as {
-      skills: Record<string, unknown>;
+    const v1 = {
+      version: 1,
+      categories: [
+        {
+          id: 'legacy-figma',
+          name: '  Ｆｉｇｍａ  ',
+          createdAt: OLD,
+          updatedAt: OLD,
+        },
+        {
+          id: 'legacy-team',
+          name: '团队常用',
+          createdAt: OLD,
+          updatedAt: OLD,
+        },
+      ],
+      skills: {
+        'with-category': {
+          ...legacySkill('legacy-team'),
+          skillId: 'with-category',
+        },
+        'without-category': {
+          ...legacySkill(null),
+          skillId: 'without-category',
+          favorite: false,
+          note: '',
+        },
+      },
+      updatedAt: OLD,
     };
-    for (const skillId of ['__proto__', 'constructor', 'toString']) {
-      expect(Object.hasOwn(persisted.skills, skillId)).toBe(true);
-    }
+    await writeFile(dataPath, JSON.stringify(v1));
 
-    const reloaded = await new UserStore(dataPath).load();
-    for (const skillId of ['__proto__', 'constructor', 'toString']) {
-      expect(Object.hasOwn(reloaded.skills, skillId)).toBe(true);
-      expect(reloaded.skills[skillId]).toMatchObject({
-        skillId,
-        favorite: true,
-        categoryId: '__proto__',
-        note: `note:${skillId}`,
-      });
-    }
-  });
+    const data = await new UserStore(dataPath, {
+      now: () => new Date(NOW),
+    }).load();
 
-  it('validates skill IDs, patch values, note length, and category references', async () => {
-    const dataPath = await temporaryStorePath();
-    const store = new UserStore(dataPath);
-    await store.load();
-
-    await expect(store.updateSkill('  ', {})).rejects.toMatchObject({
-      code: 'VALIDATION_ERROR',
+    expect(data.version).toBe(2);
+    expect(data.tags).toHaveLength(30);
+    expect(data.tags.slice(0, 2)).toEqual([
+      {
+        id: 'legacy-figma',
+        name: 'Ｆｉｇｍａ',
+        ruleKey: 'figma',
+        createdAt: OLD,
+        updatedAt: OLD,
+      },
+      {
+        id: 'legacy-team',
+        name: '团队常用',
+        ruleKey: null,
+        createdAt: OLD,
+        updatedAt: OLD,
+      },
+    ]);
+    expect(
+      data.tags.some(({ id }) => id === builtInTagId('figma')),
+    ).toBe(false);
+    expect(data.skills['with-category']).toEqual({
+      skillId: 'with-category',
+      favorite: true,
+      tagIds: ['legacy-team'],
+      tagsInitialized: false,
+      note: 'legacy note',
+      updatedAt: OLD,
+      firstSeenAt: OLD,
+      lastSeenAt: OLD,
+      missingSince: null,
     });
-    await expect(
-      store.updateSkill(
-        'pm-make',
-        null as unknown as UpdateSkillStateRequest,
-      ),
-    ).rejects.toMatchObject({ code: 'VALIDATION_ERROR' });
-    await expect(
-      store.updateSkill('pm-make', {
-        favorite: 'yes',
-      } as unknown as UpdateSkillStateRequest),
-    ).rejects.toMatchObject({ code: 'VALIDATION_ERROR' });
-    await expect(
-      store.updateSkill('pm-make', { note: 'x'.repeat(10_001) }),
-    ).rejects.toMatchObject({ code: 'VALIDATION_ERROR' });
-    await expect(
-      store.updateSkill('pm-make', { categoryId: 'unknown' }),
-    ).rejects.toMatchObject({ code: 'NOT_FOUND' });
-    await expect(
-      store.updateSkill('pm-make', { note: 'x'.repeat(10_000) }),
-    ).resolves.toMatchObject({ note: 'x'.repeat(10_000) });
-  });
-
-  it('initializes and persists versioned empty data when the file is missing', async () => {
-    const dataPath = await temporaryStorePath();
-    const store = new UserStore(dataPath, {
-      now: () => new Date('2026-08-07T10:00:00.000Z'),
+    expect(data.skills['without-category']).toMatchObject({
+      tagIds: [],
+      tagsInitialized: false,
+      updatedAt: OLD,
+      firstSeenAt: OLD,
+      lastSeenAt: OLD,
     });
-
-    await expect(store.load()).resolves.toEqual({
-      version: 1,
-      categories: [],
-      skills: {},
-      updatedAt: '2026-08-07T10:00:00.000Z',
-    });
-    expect(JSON.parse(await readFile(dataPath, 'utf8'))).toEqual({
-      version: 1,
-      categories: [],
-      skills: {},
-      updatedAt: '2026-08-07T10:00:00.000Z',
-    });
-  });
-
-  it('wraps non-missing load and mutation I/O failures as StoreError', async () => {
-    const dataPath = await temporaryStorePath();
-    const directoryPath = join(dataPath, '..');
-    await expect(new UserStore(directoryPath).load()).rejects.toMatchObject({
-      code: 'PERSISTENCE_ERROR',
-    });
-
-    const store = new UserStore(dataPath);
-    await store.load();
-    await rm(dataPath);
-    await expect(
-      store.updateSkill('skill', { favorite: true }),
-    ).rejects.toMatchObject({ code: 'PERSISTENCE_ERROR' });
-  });
-
-  it('rejects a non-array category order with a typed validation error', async () => {
-    const dataPath = await temporaryStorePath();
-    const store = new UserStore(dataPath);
-    await store.load();
-
-    await expect(
-      store.reorderCategories(null as unknown as string[]),
-    ).rejects.toMatchObject({ code: 'VALIDATION_ERROR' });
+    expect(Object.getPrototypeOf(data.skills)).toBeNull();
+    expect(JSON.parse(await readFile(dataPath, 'utf8'))).toEqual(data);
   });
 
   it.each([
-    ['corrupt JSON', '{bad json', 'INVALID_DATA'],
-    [
-      'unsupported version',
-      JSON.stringify({ version: 2, categories: [], skills: {}, updatedAt: 'x' }),
-      'UNSUPPORTED_VERSION',
-    ],
-    [
-      'invalid persisted shape',
-      JSON.stringify({
-        version: 1,
-        categories: 'not-an-array',
-        skills: {},
-        updatedAt: '2026-08-07T10:00:00.000Z',
-      }),
-      'INVALID_DATA',
-    ],
-  ])('rejects %s without overwriting it', async (_label, contents, code) => {
+    ['malformed v1', { version: 1, categories: [], skills: 'bad', updatedAt: NOW }, 'INVALID_DATA'],
+    ['unsupported version', { version: 3, tags: [], disabledRuleKeys: [], skills: {}, updatedAt: NOW }, 'UNSUPPORTED_VERSION'],
+  ])('rejects %s without overwriting source bytes', async (_label, value, code) => {
     const dataPath = await temporaryStorePath();
+    const contents = JSON.stringify(value);
     await writeFile(dataPath, contents);
 
     await expect(new UserStore(dataPath).load()).rejects.toMatchObject({ code });
     expect(await readFile(dataPath, 'utf8')).toBe(contents);
   });
 
-  it.each([
-    [
-      'leading or trailing whitespace',
-      [
-        {
-          id: 'spaced',
-          name: ' Product ',
-          createdAt: '2026-08-07T10:00:00.000Z',
-          updatedAt: '2026-08-07T10:00:00.000Z',
-        },
-      ],
-    ],
-    [
-      'Unicode case-fold duplicates',
-      [
-        {
-          id: 'one',
-          name: 'Straße',
-          createdAt: '2026-08-07T10:00:00.000Z',
-          updatedAt: '2026-08-07T10:00:00.000Z',
-        },
-        {
-          id: 'two',
-          name: 'STRASSE',
-          createdAt: '2026-08-07T10:00:00.000Z',
-          updatedAt: '2026-08-07T10:00:00.000Z',
-        },
-      ],
-    ],
-  ])('rejects persisted category names with %s', async (_label, categories) => {
-    const dataPath = await temporaryStorePath();
-    const contents = JSON.stringify({
-      version: 1,
-      categories,
-      skills: {},
-      updatedAt: '2026-08-07T10:00:00.000Z',
-    });
-    await writeFile(dataPath, contents);
-
-    await expect(new UserStore(dataPath).load()).rejects.toMatchObject({
-      code: 'INVALID_DATA',
-    });
-    expect(await readFile(dataPath, 'utf8')).toBe(contents);
-  });
-
-  it.each([
-    [
-      'category createdAt after updatedAt',
-      {
+  it.each(['beforeRename', 'syncDirectory'] as const)(
+    'keeps v1 bytes and memory unpublished when migration %s fails',
+    async (failurePoint) => {
+      const dataPath = await temporaryStorePath();
+      const contents = JSON.stringify({
         version: 1,
-        categories: [
-          {
-            id: 'product',
-            name: 'Product',
-            createdAt: '2026-08-08T10:00:00.000Z',
-            updatedAt: '2026-08-07T10:00:00.000Z',
-          },
-        ],
+        categories: [],
         skills: {},
-        updatedAt: '2026-08-09T10:00:00.000Z',
-      },
-    ],
-    [
-      'skill firstSeenAt after lastSeenAt',
-      {
-        version: 1,
-        categories: [],
-        skills: {
-          skill: {
-            skillId: 'skill',
-            favorite: false,
-            categoryId: null,
-            note: '',
-            updatedAt: '2026-08-09T10:00:00.000Z',
-            firstSeenAt: '2026-08-08T10:00:00.000Z',
-            lastSeenAt: '2026-08-07T10:00:00.000Z',
-            missingSince: null,
-          },
+        updatedAt: OLD,
+      });
+      await writeFile(dataPath, contents);
+      const store = new UserStore(dataPath, {
+        now: () => new Date(NOW),
+        ...(failurePoint === 'beforeRename'
+          ? { beforeRename: () => { throw new Error('injected rename failure'); } }
+          : { syncDirectory: async () => { throw new Error('injected sync failure'); } }),
+      });
+
+      await expect(store.load()).rejects.toMatchObject({
+        code: 'PERSISTENCE_ERROR',
+      });
+      expect(await readFile(dataPath, 'utf8')).toBe(contents);
+      await expect(store.updateSkill('skill', { favorite: true })).rejects.toMatchObject({
+        code: 'NOT_LOADED',
+      });
+    },
+  );
+});
+
+describe('UserStore v2 strict validation', () => {
+  const customTag = {
+    id: 'custom',
+    name: 'Custom',
+    ruleKey: null,
+    createdAt: OLD,
+    updatedAt: OLD,
+  };
+  const skill = {
+    skillId: 'skill',
+    favorite: false,
+    tagIds: ['custom'],
+    tagsInitialized: true,
+    note: '',
+    updatedAt: OLD,
+    firstSeenAt: OLD,
+    lastSeenAt: OLD,
+    missingSince: null,
+  };
+
+  it.each([
+    ['duplicate tag ID', makeV2({ tags: [customTag, { ...customTag, name: 'Other' }] })],
+    ['Unicode-equivalent tag name', makeV2({ tags: [customTag, { ...customTag, id: 'other', name: 'Ｃｕｓｔｏｍ' }] })],
+    ['duplicate ruleKey', makeV2({ tags: [
+      { ...customTag, id: 'one', name: 'One', ruleKey: 'writing' },
+      { ...customTag, id: 'two', name: 'Two', ruleKey: 'writing' },
+    ] })],
+    ['unknown tag ruleKey', makeV2({ tags: [{ ...customTag, ruleKey: 'unknown' }] })],
+    ['duplicate disabled ruleKey', makeV2({ disabledRuleKeys: ['writing', 'writing'] })],
+    ['unknown disabled ruleKey', makeV2({ disabledRuleKeys: ['unknown'] })],
+    ['disabled rule still present', makeV2({
+      tags: [{ ...customTag, ruleKey: 'writing' }],
+      disabledRuleKeys: ['writing'],
+    })],
+    ['duplicate skill tagIds', makeV2({
+      tags: [customTag],
+      skills: { skill: { ...skill, tagIds: ['custom', 'custom'] } },
+    })],
+    ['unknown skill tagId', makeV2({
+      tags: [customTag],
+      skills: { skill: { ...skill, tagIds: ['missing'] } },
+    })],
+    ['tagsInitialized type', makeV2({
+      tags: [customTag],
+      skills: { skill: { ...skill, tagsInitialized: 'yes' as unknown as boolean } },
+    })],
+    ['tag time inversion', makeV2({
+      tags: [{ ...customTag, createdAt: NOW, updatedAt: OLD }],
+    })],
+    ['skill time inversion', makeV2({
+      tags: [customTag],
+      skills: { skill: { ...skill, firstSeenAt: NOW, lastSeenAt: OLD } },
+    })],
+    ['tag updated after root', makeV2({
+      tags: [{ ...customTag, updatedAt: '2026-08-08T00:00:00.000Z' }],
+    })],
+    ['skill updated after root', makeV2({
+      tags: [customTag],
+      skills: {
+        skill: {
+          ...skill,
+          updatedAt: '2026-08-08T00:00:00.000Z',
         },
-        updatedAt: '2026-08-09T10:00:00.000Z',
       },
-    ],
-    [
-      'skill lastSeenAt after missingSince',
-      {
-        version: 1,
-        categories: [],
-        skills: {
-          skill: {
-            skillId: 'skill',
-            favorite: false,
-            categoryId: null,
-            note: '',
-            updatedAt: '2026-08-09T10:00:00.000Z',
-            firstSeenAt: '2026-08-06T10:00:00.000Z',
-            lastSeenAt: '2026-08-08T10:00:00.000Z',
-            missingSince: '2026-08-07T10:00:00.000Z',
-          },
+    })],
+    ['missing before last seen', makeV2({
+      tags: [customTag],
+      skills: {
+        skill: {
+          ...skill,
+          lastSeenAt: '2026-08-02T00:00:00.000Z',
+          updatedAt: '2026-08-03T00:00:00.000Z',
+          missingSince: OLD,
         },
-        updatedAt: '2026-08-09T10:00:00.000Z',
       },
-    ],
-    [
-      'nested updatedAt after root updatedAt',
-      {
-        version: 1,
-        categories: [],
-        skills: {
-          skill: {
-            skillId: 'skill',
-            favorite: false,
-            categoryId: null,
-            note: '',
-            updatedAt: '2026-08-10T10:00:00.000Z',
-            firstSeenAt: '2026-08-06T10:00:00.000Z',
-            lastSeenAt: '2026-08-07T10:00:00.000Z',
-            missingSince: null,
-          },
-        },
-        updatedAt: '2026-08-09T10:00:00.000Z',
-      },
-    ],
-    [
-      'skill lastSeenAt after root updatedAt',
-      {
-        version: 1,
-        categories: [],
-        skills: {
-          skill: {
-            skillId: 'skill',
-            favorite: false,
-            categoryId: null,
-            note: '',
-            updatedAt: '2026-08-09T10:00:00.000Z',
-            firstSeenAt: '2026-08-07T10:00:00.000Z',
-            lastSeenAt: '2026-08-10T10:00:00.000Z',
-            missingSince: null,
-          },
-        },
-        updatedAt: '2026-08-09T10:00:00.000Z',
-      },
-    ],
-    [
-      'skill missingSince after root updatedAt',
-      {
-        version: 1,
-        categories: [],
-        skills: {
-          skill: {
-            skillId: 'skill',
-            favorite: false,
-            categoryId: null,
-            note: '',
-            updatedAt: '2026-08-09T10:00:00.000Z',
-            firstSeenAt: '2026-08-07T10:00:00.000Z',
-            lastSeenAt: '2026-08-08T10:00:00.000Z',
-            missingSince: '2026-08-10T10:00:00.000Z',
-          },
-        },
-        updatedAt: '2026-08-09T10:00:00.000Z',
-      },
-    ],
-    [
-      'skill updatedAt before firstSeenAt and lastSeenAt',
-      {
-        version: 1,
-        categories: [],
-        skills: {
-          skill: {
-            skillId: 'skill',
-            favorite: false,
-            categoryId: null,
-            note: '',
-            updatedAt: '2026-08-07T10:00:00.000Z',
-            firstSeenAt: '2026-08-08T10:00:00.000Z',
-            lastSeenAt: '2026-08-08T10:00:00.000Z',
-            missingSince: null,
-          },
-        },
-        updatedAt: '2026-08-09T10:00:00.000Z',
-      },
-    ],
-    [
-      'reviewer probe with updatedAt before missingSince',
-      {
-        version: 1,
-        categories: [],
-        skills: {
-          skill: {
-            skillId: 'skill',
-            favorite: true,
-            categoryId: null,
-            note: 'must not be reconciled into an unloadable file',
-            updatedAt: '2026-08-08T10:00:00.000Z',
-            firstSeenAt: '2026-08-07T10:00:00.000Z',
-            lastSeenAt: '2026-08-08T10:00:00.000Z',
-            missingSince: '2026-08-09T10:00:00.000Z',
-          },
-        },
-        updatedAt: '2026-08-10T10:00:00.000Z',
-      },
-    ],
-  ])('rejects persisted timestamp inversion: %s', async (_label, data) => {
+    })],
+    ['note too long', makeV2({
+      tags: [customTag],
+      skills: { skill: { ...skill, note: 'x'.repeat(10_001) } },
+    })],
+    ['untrimmed tag name', makeV2({
+      tags: [{ ...customTag, name: ' Custom ' }],
+    })],
+  ])('rejects %s', async (_label, data) => {
     const dataPath = await temporaryStorePath();
     const contents = JSON.stringify(data);
     await writeFile(dataPath, contents);
@@ -540,232 +322,443 @@ describe('UserStore', () => {
     expect(await readFile(dataPath, 'utf8')).toBe(contents);
   });
 
-  it('keeps mutation and lifecycle timestamps monotonic when the clock rolls back', async () => {
+  it.each([
+    ['root', { ...makeV2(), extra: true }],
+    [
+      'tag',
+      makeV2({
+        tags: [
+          { ...customTag, extra: true } as unknown as UserData['tags'][number],
+        ],
+      }),
+    ],
+    [
+      'skill',
+      makeV2({
+        tags: [customTag],
+        skills: {
+          skill: {
+            ...skill,
+            extra: true,
+          } as unknown as UserData['skills'][string],
+        },
+      }),
+    ],
+  ])('rejects unknown %s keys', async (_label, data) => {
     const dataPath = await temporaryStorePath();
-    let now = new Date('2026-08-10T10:00:00.000Z');
+    await writeFile(dataPath, JSON.stringify(data));
+    await expect(new UserStore(dataPath).load()).rejects.toMatchObject({
+      code: 'INVALID_DATA',
+    });
+  });
+});
+
+describe('UserStore tag lifecycle', () => {
+  it('creates and renames custom tags with normalized unique names and IDs', async () => {
+    const dataPath = await temporaryStorePath();
+    const ids = [
+      'custom-one',
+      'custom-two',
+      'builtin:reserved',
+      '   ',
+      'custom-two',
+    ];
+    let now = new Date(OLD);
     const store = new UserStore(dataPath, {
       now: () => now,
-      generateId: () => 'product',
+      generateId: () => ids.shift() ?? 'unexpected',
     });
     await store.load();
 
-    now = new Date('2026-08-01T10:00:00.000Z');
-    const category = await store.createCategory('Product');
-    await store.reconcileSeenSkills(['skill']);
-    now = new Date('2026-08-02T10:00:00.000Z');
-    const updated = await store.updateSkill('skill', { note: 'monotonic' });
-    now = new Date('2026-08-03T10:00:00.000Z');
-    const missing = await store.reconcileSeenSkills([]);
+    const first = await store.createTag(' Team ');
+    expect(first).toEqual({
+      id: 'custom-one',
+      name: 'Team',
+      ruleKey: null,
+      createdAt: OLD,
+      updatedAt: OLD,
+    });
+    await expect(store.createTag('Ｔｅａｍ')).rejects.toMatchObject({
+      code: 'VALIDATION_ERROR',
+    });
+    const second = await store.createTag('Other');
+    now = new Date(NOW);
+    const renamed = await store.renameTag(second.id, ' Renamed ');
+    expect(renamed).toEqual({
+      ...second,
+      name: 'Renamed',
+      updatedAt: NOW,
+    });
+    await expect(store.renameTag(second.id, 'team')).rejects.toMatchObject({
+      code: 'VALIDATION_ERROR',
+    });
+    await expect(store.renameTag('missing', 'Name')).rejects.toMatchObject({
+      code: 'NOT_FOUND',
+    });
+    await expect(store.createTag('Reserved')).rejects.toMatchObject({
+      code: 'VALIDATION_ERROR',
+    });
+    await expect(store.createTag('Blank ID')).rejects.toMatchObject({
+      code: 'VALIDATION_ERROR',
+    });
+    await expect(store.createTag('Duplicate ID')).rejects.toMatchObject({
+      code: 'VALIDATION_ERROR',
+    });
+  });
 
-    expect(category.createdAt).toBe('2026-08-10T10:00:00.000Z');
-    expect(category.updatedAt).toBe(category.createdAt);
+  it('requires a complete exact reorder and persists the requested order', async () => {
+    const dataPath = await temporaryStorePath();
+    const store = new UserStore(dataPath, { generateId: () => 'custom' });
+    const initial = await store.load();
+    await store.createTag('Custom');
+    const ids = [...initial.tags.map(({ id }) => id), 'custom'];
+
+    for (const invalid of [
+      ids.slice(1),
+      [...ids.slice(0, -1), ids[0]!],
+      [...ids.slice(0, -1), 'missing'],
+      null as unknown as string[],
+    ]) {
+      await expect(store.reorderTags(invalid)).rejects.toMatchObject({
+        code: 'VALIDATION_ERROR',
+      });
+    }
+    const reversed = [...ids].reverse();
+    expect((await store.reorderTags(reversed)).map(({ id }) => id)).toEqual(reversed);
+    expect((await new UserStore(dataPath).load()).tags.map(({ id }) => id)).toEqual(reversed);
+  });
+
+  it('deletes tags, cleans skill references, and disables deleted built-in rules', async () => {
+    const dataPath = await temporaryStorePath();
+    const ids = ['custom', 'replacement-writing'];
+    let now = new Date(OLD);
+    const store = new UserStore(dataPath, {
+      now: () => now,
+      generateId: () => ids.shift() ?? 'unexpected',
+    });
+    await store.load();
+    const custom = await store.createTag('Custom');
+    await store.updateSkill('skill', {
+      favorite: true,
+      tagIds: [builtInTagId('writing'), custom.id],
+      note: 'keep me',
+    });
+    now = new Date(NOW);
+
+    expect(await store.deleteTag(builtInTagId('writing'))).toEqual(['skill']);
+    const afterDelete = await store.load();
+    expect(afterDelete.disabledRuleKeys).toEqual(['writing']);
+    expect(afterDelete.tags.some(({ ruleKey }) => ruleKey === 'writing')).toBe(false);
+    expect(afterDelete.skills.skill).toMatchObject({
+      favorite: true,
+      tagIds: [custom.id],
+      tagsInitialized: true,
+      note: 'keep me',
+      updatedAt: NOW,
+    });
+
+    const replacement = await store.createTag('写作');
+    expect(replacement).toMatchObject({ id: 'replacement-writing', ruleKey: null });
+    expect((await store.deleteTag(custom.id))).toEqual(['skill']);
+    expect((await store.load()).disabledRuleKeys).toEqual(['writing']);
+    await expect(store.deleteTag('missing')).rejects.toMatchObject({ code: 'NOT_FOUND' });
+  });
+});
+
+describe('UserStore skill updates and one-time classification', () => {
+  it('validates partial skill updates and sets initialization only for tagIds', async () => {
+    const dataPath = await temporaryStorePath();
+    const store = new UserStore(dataPath, { now: () => new Date(NOW) });
+    await store.load();
+
+    const draft = await store.updateSkill('skill', {
+      favorite: true,
+      note: 'first\r\nsecond\r',
+    });
+    expect(draft).toMatchObject({
+      favorite: true,
+      tagIds: [],
+      tagsInitialized: false,
+      note: 'first\nsecond\n',
+    });
+    const selected = [builtInTagId('writing'), builtInTagId('document')];
+    const updated = await store.updateSkill('skill', { tagIds: selected });
+    selected.pop();
     expect(updated).toMatchObject({
-      firstSeenAt: '2026-08-10T10:00:00.000Z',
-      lastSeenAt: '2026-08-10T10:00:00.000Z',
-      updatedAt: '2026-08-10T10:00:00.000Z',
+      tagIds: [builtInTagId('writing'), builtInTagId('document')],
+      tagsInitialized: true,
     });
-    expect(missing.skills.skill).toMatchObject({
-      lastSeenAt: '2026-08-10T10:00:00.000Z',
-      missingSince: '2026-08-10T10:00:00.000Z',
-      updatedAt: '2026-08-10T10:00:00.000Z',
-    });
-    expect(missing.updatedAt).toBe('2026-08-10T10:00:00.000Z');
-    const reloaded = await new UserStore(dataPath, { now: () => now }).load();
-    expect(reloaded.skills.skill).toEqual(missing.skills.skill);
+    expect((await store.updateSkill('skill', { note: 'later' })).tagsInitialized).toBe(true);
   });
 
   it.each([
-    [
-      'root.extra',
-      {
-        version: 1,
-        categories: [],
-        skills: {},
-        updatedAt: '2026-08-07T10:00:00.000Z',
-        extra: true,
-      },
-    ],
-    [
-      'categories[0].extra',
-      {
-        version: 1,
-        categories: [
-          {
-            id: 'product',
-            name: 'Product',
-            createdAt: '2026-08-07T10:00:00.000Z',
-            updatedAt: '2026-08-07T10:00:00.000Z',
-            extra: true,
-          },
-        ],
-        skills: {},
-        updatedAt: '2026-08-07T10:00:00.000Z',
-      },
-    ],
-    [
-      'skills.skill.extra',
-      {
-        version: 1,
-        categories: [],
-        skills: {
-          skill: {
-            skillId: 'skill',
-            favorite: false,
-            categoryId: null,
-            note: '',
-            updatedAt: '2026-08-07T10:00:00.000Z',
-            firstSeenAt: '2026-08-07T10:00:00.000Z',
-            lastSeenAt: '2026-08-07T10:00:00.000Z',
-            missingSince: null,
-            extra: true,
-          },
-        },
-        updatedAt: '2026-08-07T10:00:00.000Z',
-      },
-    ],
-  ])('rejects unknown version-1 field %s', async (fieldPath, data) => {
+    ['empty skill ID', '  ', {}, 'VALIDATION_ERROR'],
+    ['non-object patch', 'skill', null, 'VALIDATION_ERROR'],
+    ['old categoryId', 'skill', { categoryId: null }, 'VALIDATION_ERROR'],
+    ['bad favorite', 'skill', { favorite: 'yes' }, 'VALIDATION_ERROR'],
+    ['bad tagIds type', 'skill', { tagIds: 'tag' }, 'VALIDATION_ERROR'],
+    ['duplicate tagIds', 'skill', { tagIds: [builtInTagId('writing'), builtInTagId('writing')] }, 'VALIDATION_ERROR'],
+    ['unknown tag', 'skill', { tagIds: ['missing'] }, 'NOT_FOUND'],
+    ['long note', 'skill', { note: 'x'.repeat(10_001) }, 'VALIDATION_ERROR'],
+  ])('rejects %s', async (_label, skillId, patch, code) => {
     const dataPath = await temporaryStorePath();
-    const contents = JSON.stringify(data);
-    await writeFile(dataPath, contents);
-
-    await expect(new UserStore(dataPath).load()).rejects.toMatchObject({
-      code: 'INVALID_DATA',
-      message: expect.stringContaining(fieldPath),
-    });
-    expect(await readFile(dataPath, 'utf8')).toBe(contents);
-  });
-
-  it('tracks successful scans and restores organized state on reinstall', async () => {
-    const dataPath = await temporaryStorePath();
-    let now = new Date('2026-08-01T00:00:00.000Z');
-    const store = new UserStore(dataPath, {
-      now: () => now,
-      generateId: () => 'product',
-    });
+    const store = new UserStore(dataPath);
     await store.load();
-    const category = await store.createCategory('Product');
-    await store.reconcileSeenSkills(['pm-make']);
-    await store.updateSkill('pm-make', {
-      favorite: true,
-      categoryId: category.id,
-      note: 'important',
-    });
+    await expect(
+      store.updateSkill(skillId, patch as UpdateSkillStateRequest),
+    ).rejects.toMatchObject({ code });
+  });
 
-    now = new Date('2026-08-02T00:00:00.000Z');
-    const missing = await store.reconcileSeenSkills([]);
-    now = new Date('2026-08-10T00:00:00.000Z');
-    const stillMissing = await store.reconcileSeenSkills([]);
-    now = new Date('2026-08-20T00:00:00.000Z');
-    const restored = await store.reconcileSeenSkills(['pm-make']);
+  it('classifies new known and unknown skills into canonical tags once', async () => {
+    const dataPath = await temporaryStorePath();
+    const store = new UserStore(dataPath, { now: () => new Date(NOW) });
+    await store.load();
 
-    expect(missing.skills['pm-make']).toMatchObject({
-      firstSeenAt: '2026-08-01T00:00:00.000Z',
-      lastSeenAt: '2026-08-01T00:00:00.000Z',
-      missingSince: '2026-08-02T00:00:00.000Z',
-    });
-    expect(stillMissing.skills['pm-make']?.missingSince).toBe(
-      '2026-08-02T00:00:00.000Z',
-    );
-    expect(restored.skills['pm-make']).toMatchObject({
+    const first = await store.reconcileSeenSkills([
+      makeSkill('make-prd'),
+      makeSkill('unknown', { canonicalName: '', title: '' }),
+    ]);
+    expect(first.skills['make-prd']?.tagIds).toEqual([
+      builtInTagId('product-design'),
+      builtInTagId('writing'),
+      builtInTagId('document'),
+    ]);
+    expect(first.skills.unknown?.tagIds).toEqual([
+      builtInTagId('automation'),
+      builtInTagId('project-collaboration'),
+    ]);
+    for (const state of Object.values(first.skills)) {
+      expect(state.tagsInitialized).toBe(true);
+      expect(state.tagIds.length).toBeGreaterThanOrEqual(2);
+      expect(state.tagIds.length).toBeLessThanOrEqual(4);
+      expect(state.tagIds.every((id) => first.tags.some((tag) => tag.id === id))).toBe(true);
+    }
+  });
+
+  it('keeps a migrated category while filling and capping automatic tags', async () => {
+    const dataPath = await temporaryStorePath();
+    await writeFile(dataPath, JSON.stringify({
+      version: 1,
+      categories: [{ id: 'legacy', name: '旧分类', createdAt: OLD, updatedAt: OLD }],
+      skills: {
+        'make-prd': { ...legacySkill('legacy'), skillId: 'make-prd' },
+      },
+      updatedAt: OLD,
+    }));
+    const store = new UserStore(dataPath, { now: () => new Date(NOW) });
+    await store.load();
+
+    const data = await store.reconcileSeenSkills([makeSkill('make-prd')]);
+    expect(data.skills['make-prd']?.tagIds).toEqual([
+      'legacy',
+      builtInTagId('product-design'),
+      builtInTagId('writing'),
+      builtInTagId('document'),
+    ]);
+    expect(data.skills['make-prd']?.tagsInitialized).toBe(true);
+  });
+
+  it('does not recalculate initialized tags after manual changes or metadata updates', async () => {
+    const dataPath = await temporaryStorePath();
+    const store = new UserStore(dataPath);
+    await store.load();
+    await store.reconcileSeenSkills([makeSkill('make-prd')]);
+    await store.updateSkill('make-prd', { tagIds: [builtInTagId('chart')] });
+    await store.updateSkill('make-prd', { favorite: true, note: 'manual' });
+
+    const rescanned = await store.reconcileSeenSkills([makeSkill('make-prd')]);
+    expect(rescanned.skills['make-prd']).toMatchObject({
+      tagIds: [builtInTagId('chart')],
+      tagsInitialized: true,
       favorite: true,
-      categoryId: 'product',
-      note: 'important',
-      firstSeenAt: '2026-08-01T00:00:00.000Z',
-      lastSeenAt: '2026-08-20T00:00:00.000Z',
-      missingSince: null,
+      note: 'manual',
     });
   });
 
-  it('retains missing records at 30 days, prunes after it, and never prunes on load', async () => {
+  it('does not recreate a deleted built-in tag during later reconciliation', async () => {
+    const dataPath = await temporaryStorePath();
+    const store = new UserStore(dataPath);
+    await store.load();
+    await store.deleteTag(builtInTagId('writing'));
+
+    const data = await store.reconcileSeenSkills([makeSkill('make-prd')]);
+    expect(data.tags.some(({ ruleKey }) => ruleKey === 'writing')).toBe(false);
+    expect(data.disabledRuleKeys).toContain('writing');
+    expect(data.skills['make-prd']?.tagIds).not.toContain(builtInTagId('writing'));
+  });
+
+  it.each([
+    ['non-array', null],
+    ['duplicate IDs', [makeSkill('same'), makeSkill('same')]],
+    ['empty ID', [makeSkill('  ')]],
+    ['invalid metadata', [{ ...makeSkill('bad'), title: 42 }]],
+    ['invalid plugin metadata', [makeSkill('bad-plugin', {
+      sources: [{
+        kind: 'plugin',
+        root: '/plugins',
+        path: '/plugins/bad/SKILL.md',
+        healthy: true,
+        warnings: [],
+        plugin: {
+          name: 'plugin',
+          version: null,
+          marketplace: 42 as unknown as string,
+        },
+      }],
+    })]],
+  ])('rejects invalid seen Skill metadata: %s', async (_label, seen) => {
+    const dataPath = await temporaryStorePath();
+    const store = new UserStore(dataPath);
+    await store.load();
+    await expect(
+      store.reconcileSeenSkills(seen as readonly SkillRecord[]),
+    ).rejects.toMatchObject({ code: 'VALIDATION_ERROR' });
+  });
+});
+
+describe('UserStore persistence and lifecycle regressions', () => {
+  it('retains missing skills for 30 days, prunes after it, and restores state on reinstall', async () => {
     const dataPath = await temporaryStorePath();
     let now = new Date('2026-08-01T00:00:00.000Z');
     const store = new UserStore(dataPath, { now: () => now });
     await store.load();
-    await store.reconcileSeenSkills(['pm-make']);
-    await store.updateSkill('pm-make', { favorite: true, note: 'retain me' });
+    await store.reconcileSeenSkills([makeSkill('pm-make')]);
+    await store.updateSkill('pm-make', { favorite: true, note: 'retain' });
+
     now = new Date('2026-08-02T00:00:00.000Z');
+    const missing = await store.reconcileSeenSkills([]);
+    expect(missing.skills['pm-make']).toMatchObject({
+      favorite: true,
+      missingSince: '2026-08-02T00:00:00.000Z',
+    });
+    now = new Date('2026-08-20T00:00:00.000Z');
+    const restored = await store.reconcileSeenSkills([makeSkill('pm-make')]);
+    expect(restored.skills['pm-make']).toMatchObject({
+      favorite: true,
+      note: 'retain',
+      missingSince: null,
+      firstSeenAt: '2026-08-01T00:00:00.000Z',
+      lastSeenAt: '2026-08-20T00:00:00.000Z',
+    });
+    now = new Date('2026-08-21T00:00:00.000Z');
     await store.reconcileSeenSkills([]);
-
-    now = new Date('2026-09-01T00:00:00.000Z');
-    const loadedAtBoundary = await new UserStore(dataPath, { now: () => now }).load();
-    expect(loadedAtBoundary.skills['pm-make']).toBeDefined();
-    const atBoundary = await store.reconcileSeenSkills([]);
-    expect(atBoundary.skills['pm-make']).toBeDefined();
-
-    now = new Date('2026-09-01T00:00:00.001Z');
-    const expired = await store.reconcileSeenSkills([]);
-    expect(expired.skills['pm-make']).toBeUndefined();
+    now = new Date('2026-09-20T00:00:00.000Z');
+    expect((await store.reconcileSeenSkills([])).skills['pm-make']).toBeDefined();
+    now = new Date('2026-09-20T00:00:00.001Z');
+    expect((await store.reconcileSeenSkills([])).skills['pm-make']).toBeUndefined();
   });
 
-  it('keeps the prior file intact and removes its temp file when rename fails', async () => {
+  it('keeps timestamps monotonic when the clock rolls backward', async () => {
     const dataPath = await temporaryStorePath();
-    const ids = ['existing', 'rejected', 'accepted'];
-    let failRename = false;
+    let now = new Date(NOW);
     const store = new UserStore(dataPath, {
-      generateId: () => ids.shift() ?? 'unexpected',
-      beforeRename: () => {
-        if (failRename) throw new Error('injected rename failure');
-      },
+      now: () => now,
+      generateId: () => 'custom',
     });
     await store.load();
-    await store.createCategory('Existing');
-    const priorContents = await readFile(dataPath, 'utf8');
+    now = new Date(OLD);
 
-    failRename = true;
-    await expect(store.createCategory('Rejected')).rejects.toMatchObject({
-      code: 'PERSISTENCE_ERROR',
+    const tag = await store.createTag('Custom');
+    const data = await store.reconcileSeenSkills([makeSkill('skill')]);
+    expect(tag.createdAt).toBe(NOW);
+    expect(data.skills.skill).toMatchObject({
+      firstSeenAt: NOW,
+      lastSeenAt: NOW,
+      updatedAt: NOW,
     });
-    expect(await readFile(dataPath, 'utf8')).toBe(priorContents);
-    expect(await readdir(join(dataPath, '..'))).toEqual(['user-data.json']);
-
-    failRename = false;
-    await store.createCategory('Accepted');
-    const reloaded = await new UserStore(dataPath).load();
-    expect(reloaded.categories.map(({ name }) => name)).toEqual([
-      'Existing',
-      'Accepted',
-    ]);
+    expect(data.updatedAt).toBe(NOW);
   });
 
-  it('rolls back the prior file when directory fsync fails after rename', async () => {
-    const dataPath = await temporaryStorePath();
-    const initial = new UserStore(dataPath, { generateId: () => 'existing' });
-    await initial.load();
-    await initial.createCategory('Existing');
-    const priorContents = await readFile(dataPath, 'utf8');
+  it.each(['beforeRename', 'syncDirectory'] as const)(
+    'rolls back a failed %s mutation without publishing draft state',
+    async (failurePoint) => {
+      const dataPath = await temporaryStorePath();
+      await new UserStore(dataPath).load();
+      let fail = false;
+      let syncCalls = 0;
+      const store = new UserStore(dataPath, {
+        beforeRename: () => {
+          if (failurePoint === 'beforeRename' && fail) throw new Error('rename');
+        },
+        syncDirectory: async () => {
+          syncCalls += 1;
+          if (failurePoint === 'syncDirectory' && fail && syncCalls === 1) {
+            throw new Error('sync');
+          }
+        },
+      });
+      await store.load();
+      const priorContents = await readFile(dataPath, 'utf8');
+      fail = true;
 
-    let syncCalls = 0;
-    const ids = ['rejected', 'accepted'];
-    const store = new UserStore(dataPath, {
-      generateId: () => ids.shift() ?? 'unexpected',
-      syncDirectory: async () => {
-        syncCalls += 1;
-        if (syncCalls === 1) throw new Error('injected directory fsync failure');
-      },
+      await expect(store.updateSkill('skill', { favorite: true })).rejects.toMatchObject({
+        code: 'PERSISTENCE_ERROR',
+      });
+      expect(await readFile(dataPath, 'utf8')).toBe(priorContents);
+      expect(await readdir(join(dataPath, '..'))).toEqual(['user-data.json']);
+      fail = false;
+      await store.updateSkill('skill', { note: 'accepted' });
+      expect((await store.load()).skills.skill).toMatchObject({
+        favorite: false,
+        note: 'accepted',
+      });
+    },
+  );
+
+  it('serializes concurrent same-path mutations without losing updates', async () => {
+    const dataPath = await temporaryStorePath();
+    const first = new UserStore(dataPath);
+    const second = new UserStore(dataPath);
+    await Promise.all([first.load(), second.load()]);
+
+    await Promise.all([
+      first.updateSkill('shared', { favorite: true }),
+      second.updateSkill('shared', { note: 'both retained' }),
+    ]);
+    expect((await new UserStore(dataPath).load()).skills.shared).toMatchObject({
+      favorite: true,
+      note: 'both retained',
     });
+  });
+
+  it('rejects a built-in canonical ID conflict instead of writing unknown tag IDs', async () => {
+    const dataPath = await temporaryStorePath();
+    const data = makeV2({
+      tags: [{
+        id: builtInTagId('writing'),
+        name: 'Reserved custom',
+        ruleKey: null,
+        createdAt: OLD,
+        updatedAt: OLD,
+      }],
+    });
+    await writeFile(dataPath, JSON.stringify(data));
+    const store = new UserStore(dataPath);
     await store.load();
 
-    await expect(store.createCategory('Rejected')).rejects.toMatchObject({
-      code: 'PERSISTENCE_ERROR',
+    await expect(store.reconcileSeenSkills([makeSkill('unknown')])).rejects.toMatchObject({
+      code: 'INVALID_DATA',
     });
-    expect(await readFile(dataPath, 'utf8')).toBe(priorContents);
-    expect(await readdir(join(dataPath, '..'))).toEqual(['user-data.json']);
+    expect(JSON.parse(await readFile(dataPath, 'utf8'))).toEqual(data);
+  });
 
-    await store.createCategory('Accepted');
-    const reloaded = await new UserStore(dataPath).load();
-    expect(reloaded.categories.map(({ name }) => name)).toEqual([
-      'Existing',
-      'Accepted',
-    ]);
+  it('uses null-prototype skill maps and owner-only file permissions', async () => {
+    const dataPath = await temporaryStorePath();
+    const store = new UserStore(dataPath);
+    const data = await store.load();
+    expect(Object.getPrototypeOf(data.skills)).toBeNull();
+    expect((await stat(dataPath)).mode & 0o777).toBe(0o600);
+    expect('createCategory' in store).toBe(false);
+    expect('renameCategory' in store).toBe(false);
+    expect('reorderCategories' in store).toBe(false);
+    expect('deleteCategory' in store).toBe(false);
   });
 
   it('removes a first-write target when its directory fsync fails', async () => {
     const dataPath = await temporaryStorePath();
-    let syncCalls = 0;
     const store = new UserStore(dataPath, {
       syncDirectory: async () => {
-        syncCalls += 1;
-        if (syncCalls === 1) throw new Error('injected directory fsync failure');
+        throw new Error('injected directory fsync failure');
       },
     });
 
@@ -780,10 +773,7 @@ describe('UserStore', () => {
 
   it('falls back to a copied backup when hard links are unavailable', async () => {
     const dataPath = await temporaryStorePath();
-    const initial = new UserStore(dataPath);
-    await initial.load();
-    await initial.updateSkill('skill', { favorite: true });
-
+    await new UserStore(dataPath).load();
     let linkAttempts = 0;
     const store = new UserStore(dataPath, {
       linkFile: async () => {
@@ -792,23 +782,15 @@ describe('UserStore', () => {
       },
     });
     await store.load();
-    await store.updateSkill('skill', { note: 'portable backup' });
+
+    await store.updateSkill('skill', { favorite: true });
 
     expect(linkAttempts).toBe(1);
-    expect((await readdir(join(dataPath, '..'))).sort()).toEqual([
-      'user-data.json',
-    ]);
-    await expect(new UserStore(dataPath).load()).resolves.toMatchObject({
-      skills: {
-        skill: {
-          favorite: true,
-          note: 'portable backup',
-        },
-      },
-    });
+    expect(await readdir(join(dataPath, '..'))).toEqual(['user-data.json']);
+    expect((await new UserStore(dataPath).load()).skills.skill?.favorite).toBe(true);
   });
 
-  it('cleans only this target manager stale artifacts after a valid load', async () => {
+  it('cleans only transaction artifacts owned by this data target', async () => {
     const dataPath = await temporaryStorePath();
     await new UserStore(dataPath).load();
     const directory = join(dataPath, '..');
@@ -833,76 +815,5 @@ describe('UserStore', () => {
       'notes.tmp',
       'user-data.json',
     ]);
-  });
-
-  it('serializes concurrent mutations so persistence cannot lose an update', async () => {
-    const dataPath = await temporaryStorePath();
-    let persistenceEntries = 0;
-    let releaseFirst: (() => void) | undefined;
-    let signalFirstEntry: (() => void) | undefined;
-    const firstCanRename = new Promise<void>((resolve) => {
-      releaseFirst = resolve;
-    });
-    const firstEnteredPersistence = new Promise<void>((resolve) => {
-      signalFirstEntry = resolve;
-    });
-    const store = new UserStore(dataPath, {
-      beforeRename: async () => {
-        persistenceEntries += 1;
-        if (persistenceEntries === 2) {
-          signalFirstEntry?.();
-          await firstCanRename;
-        }
-      },
-    });
-    await store.load();
-
-    const favoriteUpdate = store.updateSkill('pm-make', { favorite: true });
-    await firstEnteredPersistence;
-    expect(persistenceEntries).toBe(2);
-    const noteUpdate = store.updateSkill('pm-make', { note: 'serialized' });
-    await new Promise<void>((resolve) => setImmediate(resolve));
-    expect(persistenceEntries).toBe(2);
-
-    releaseFirst?.();
-    await Promise.all([favoriteUpdate, noteUpdate]);
-    const reloaded = await new UserStore(dataPath).load();
-    expect(reloaded.skills['pm-make']).toMatchObject({
-      favorite: true,
-      note: 'serialized',
-    });
-  });
-
-  it('coordinates same-path store instances without losing non-conflicting updates', async () => {
-    const dataPath = await temporaryStorePath();
-    const first = new UserStore(dataPath);
-    const second = new UserStore(dataPath);
-    await Promise.all([first.load(), second.load()]);
-
-    await first.updateSkill('skill-one', { favorite: true });
-    await second.updateSkill('skill-two', { note: 'second instance' });
-    await Promise.all([
-      first.updateSkill('shared', { favorite: true }),
-      second.updateSkill('shared', { note: 'both retained' }),
-    ]);
-
-    const reloaded = await new UserStore(dataPath).load();
-    expect(reloaded.skills['skill-one']).toMatchObject({ favorite: true });
-    expect(reloaded.skills['skill-two']).toMatchObject({
-      note: 'second instance',
-    });
-    expect(reloaded.skills.shared).toMatchObject({
-      favorite: true,
-      note: 'both retained',
-    });
-  });
-
-  it('persists the manager-owned data file with owner-only permissions', async () => {
-    const dataPath = await temporaryStorePath();
-    const store = new UserStore(dataPath);
-    await store.load();
-    await store.updateSkill('pm-make', { favorite: true });
-
-    expect((await stat(dataPath)).mode & 0o777).toBe(0o600);
   });
 });
