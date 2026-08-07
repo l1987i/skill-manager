@@ -7,8 +7,8 @@ import {
 } from 'react';
 
 import type {
-  Category,
   SkillRecord,
+  Tag,
   UpdateSkillStateRequest,
 } from '../../shared/types.js';
 
@@ -16,7 +16,7 @@ export const MAX_NOTE_LENGTH = 10_000;
 
 export interface DetailPanelProps {
   skill: SkillRecord;
-  categories: readonly Category[];
+  tags: readonly Tag[];
   favoritePending: boolean;
   savePending: boolean;
   writeBlocked: boolean;
@@ -45,9 +45,27 @@ const sourceHealth = (
     : { className: 'healthy', label: '正常' };
 };
 
+const canonicalizeTagIds = (
+  tags: readonly Tag[],
+  tagIds: readonly string[],
+): string[] => {
+  const selected = new Set(tagIds);
+  return tags.flatMap((tag) => (selected.has(tag.id) ? [tag.id] : []));
+};
+
+const equalTagIds = (left: readonly string[], right: readonly string[]): boolean =>
+  left.length === right.length && left.every((id, index) => id === right[index]);
+
+const normalizeTagSearch = (value: string): string =>
+  value
+    .normalize('NFKC')
+    .trim()
+    .replace(/\s+/gu, ' ')
+    .toLocaleLowerCase();
+
 export const DetailPanel = ({
   skill,
-  categories,
+  tags,
   favoritePending,
   savePending,
   writeBlocked,
@@ -60,7 +78,10 @@ export const DetailPanel = ({
 }: DetailPanelProps) => {
   const panelRef = useRef<HTMLElement>(null);
   const closeRef = useRef<HTMLButtonElement>(null);
-  const [categoryId, setCategoryId] = useState(skill.categoryId ?? '');
+  const [tagIds, setTagIds] = useState(() =>
+    canonicalizeTagIds(tags, skill.tagIds),
+  );
+  const [tagQuery, setTagQuery] = useState('');
   const [note, setNote] = useState(skill.note);
   const [copyState, setCopyState] = useState<'idle' | 'success' | 'error'>(
     'idle',
@@ -68,14 +89,14 @@ export const DetailPanel = ({
   const copyResetTimer = useRef<number | null>(null);
 
   useEffect(() => {
-    setCategoryId(skill.categoryId ?? '');
+    setTagIds(canonicalizeTagIds(tags, skill.tagIds));
     setNote(skill.note);
     setCopyState('idle');
     if (copyResetTimer.current !== null) {
       window.clearTimeout(copyResetTimer.current);
       copyResetTimer.current = null;
     }
-  }, [skill.id, skill.categoryId, skill.note]);
+  }, [skill.id, skill.tagIds, skill.note, tags]);
 
   useEffect(
     () => () => {
@@ -90,16 +111,31 @@ export const DetailPanel = ({
     if (modal) closeRef.current?.focus();
   }, [modal, skill.id]);
 
-  const dirty = categoryId !== (skill.categoryId ?? '') || note !== skill.note;
+  const originalTagIds = canonicalizeTagIds(tags, skill.tagIds);
+  const dirty = !equalTagIds(tagIds, originalTagIds) || note !== skill.note;
   const noteTooLong = note.length > MAX_NOTE_LENGTH;
+  const normalizedTagQuery = normalizeTagSearch(tagQuery);
+  const visibleTags = tags.filter((tag) =>
+    normalizeTagSearch(tag.name).includes(normalizedTagQuery),
+  );
   useEffect(() => {
     onDirtyChange(dirty);
     return () => onDirtyChange(false);
   }, [dirty, onDirtyChange]);
 
   const reset = (): void => {
-    setCategoryId(skill.categoryId ?? '');
+    setTagIds(originalTagIds);
     setNote(skill.note);
+  };
+  const toggleTag = (tagId: string): void => {
+    setTagIds((current) =>
+      canonicalizeTagIds(
+        tags,
+        current.includes(tagId)
+          ? current.filter((id) => id !== tagId)
+          : [...current, tagId],
+      ),
+    );
   };
   const copyPrompt = async (): Promise<void> => {
     if (copyResetTimer.current !== null) {
@@ -249,26 +285,44 @@ export const DetailPanel = ({
         className="detail-form"
         onSubmit={(event) => {
           event.preventDefault();
-          if (noteTooLong) return;
-          void onSave({ categoryId: categoryId || null, note });
+          if (!dirty || noteTooLong || savePending || writeBlocked) return;
+          void onSave({ tagIds: canonicalizeTagIds(tags, tagIds), note });
         }}
       >
-        <label>
-          <span>分类</span>
-          <select
-            aria-label="分类"
-            value={categoryId}
-            disabled={savePending || writeBlocked}
-            onChange={(event) => setCategoryId(event.target.value)}
+        <div className="detail-tag-picker">
+          <label className="detail-tag-search">
+            <span>标签</span>
+            <input
+              type="search"
+              aria-label="搜索标签"
+              value={tagQuery}
+              disabled={savePending || writeBlocked}
+              onChange={(event) => setTagQuery(event.target.value)}
+            />
+          </label>
+          <div
+            className="detail-tag-list"
+            role="group"
+            aria-label="选择标签"
           >
-            <option value="">未分类</option>
-            {categories.map((category) => (
-              <option value={category.id} key={category.id}>
-                {category.name}
-              </option>
+            {visibleTags.map((tag) => (
+              <label className="detail-tag-option" key={tag.id}>
+                <input
+                  type="checkbox"
+                  checked={tagIds.includes(tag.id)}
+                  disabled={savePending || writeBlocked}
+                  onChange={() => toggleTag(tag.id)}
+                />
+                <span>{tag.name}</span>
+              </label>
             ))}
-          </select>
-        </label>
+            {visibleTags.length === 0 && (
+              <p className="detail-tag-empty" role="status">
+                没有匹配的标签
+              </p>
+            )}
+          </div>
+        </div>
         <label>
           <span>备注</span>
           <textarea

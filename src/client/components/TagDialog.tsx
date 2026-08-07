@@ -1,25 +1,25 @@
 import { ArrowDown, ArrowUp, Pencil, Trash2, X } from 'lucide-react';
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
 
-import type { Category } from '../../shared/types.js';
+import type { Tag } from '../../shared/types.js';
 
-export interface CategoryDialogProps {
-  categories: readonly Category[];
+export interface TagDialogProps {
+  tags: readonly Tag[];
   skillCounts: Readonly<Record<string, number>>;
   busy: boolean;
   error: string;
   onClose: () => void;
   onCreate: (name: string) => Promise<boolean>;
   onRename: (id: string, name: string) => Promise<boolean>;
-  onReorder: (orderedCategoryIds: string[]) => Promise<boolean>;
+  onReorder: (orderedTagIds: string[]) => Promise<boolean>;
   onDelete: (id: string) => Promise<boolean>;
 }
 
 const focusableSelector =
   'button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"])';
 
-export const CategoryDialog = ({
-  categories,
+export const TagDialog = ({
+  tags,
   skillCounts,
   busy,
   error,
@@ -28,14 +28,13 @@ export const CategoryDialog = ({
   onRename,
   onReorder,
   onDelete,
-}: CategoryDialogProps) => {
+}: TagDialogProps) => {
   const dialogRef = useRef<HTMLDivElement>(null);
   const [newName, setNewName] = useState('');
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editName, setEditName] = useState('');
   const [deleteId, setDeleteId] = useState<string | null>(null);
-  const deleteCategory =
-    categories.find((category) => category.id === deleteId) ?? null;
+  const deleteTag = tags.find((tag) => tag.id === deleteId) ?? null;
 
   useEffect(() => {
     dialogRef.current?.querySelector<HTMLElement>(focusableSelector)?.focus();
@@ -68,13 +67,13 @@ export const CategoryDialog = ({
   };
 
   const reorder = (index: number, offset: -1 | 1): void => {
-    const ordered = categories.map(({ id }) => id);
+    const orderedTagIds = tags.map(({ id }) => id);
     const destination = index + offset;
-    [ordered[index], ordered[destination]] = [
-      ordered[destination]!,
-      ordered[index]!,
+    [orderedTagIds[index], orderedTagIds[destination]] = [
+      orderedTagIds[destination]!,
+      orderedTagIds[index]!,
     ];
-    void onReorder(ordered);
+    void onReorder(orderedTagIds);
   };
 
   return (
@@ -88,18 +87,18 @@ export const CategoryDialog = ({
     >
       <div
         ref={dialogRef}
-        className="category-dialog"
+        className="tag-dialog"
         role="dialog"
         aria-modal="true"
-        aria-labelledby="category-dialog-title"
+        aria-labelledby="tag-dialog-title"
         onKeyDown={trapFocus}
       >
         <header className="dialog-header">
-          <h2 id="category-dialog-title">管理分类</h2>
+          <h2 id="tag-dialog-title">管理标签</h2>
           <button
             className="icon-button"
             type="button"
-            aria-label="关闭分类管理"
+            aria-label="关闭标签管理"
             title="关闭"
             disabled={busy || deleteId !== null}
             onClick={onClose}
@@ -108,12 +107,9 @@ export const CategoryDialog = ({
           </button>
         </header>
         {error.length > 0 && <p role="alert">{error}</p>}
-        {deleteCategory !== null && (
+        {deleteTag !== null && (
           <div className="delete-confirmation">
-            <p>
-              删除“{deleteCategory.name}”后，
-              {skillCounts[deleteCategory.id] ?? 0} 个技能将移至“未分类”。
-            </p>
+            <p>{`删除“${deleteTag.name}”后，${skillCounts[deleteTag.id] ?? 0} 个技能将移除此标签。`}</p>
             <div className="form-actions">
               <button
                 type="button"
@@ -126,9 +122,9 @@ export const CategoryDialog = ({
                 className="danger-button"
                 type="button"
                 disabled={busy}
-                aria-label={`确认删除 ${deleteCategory.name}`}
+                aria-label={`确认删除 ${deleteTag.name}`}
                 onClick={() => {
-                  void onDelete(deleteCategory.id).then((success) => {
+                  void onDelete(deleteTag.id).then((success) => {
                     if (success) setDeleteId(null);
                   });
                 }}
@@ -138,13 +134,13 @@ export const CategoryDialog = ({
             </div>
           </div>
         )}
-        <ul className="category-list" aria-label="分类顺序">
-          {categories.map((category, index) => (
-            <li key={category.id}>
-              {editingId === category.id ? (
+        <ul className="tag-list" aria-label="标签顺序">
+          {tags.map((tag, index) => (
+            <li key={tag.id}>
+              {editingId === tag.id ? (
                 <>
                   <input
-                    aria-label={`分类名称 ${category.name}`}
+                    aria-label={`标签名称 ${tag.name}`}
                     value={editName}
                     onChange={(event) => setEditName(event.target.value)}
                     autoFocus
@@ -153,11 +149,9 @@ export const CategoryDialog = ({
                     type="button"
                     disabled={busy || editName.trim().length === 0}
                     onClick={() => {
-                      void onRename(category.id, editName.trim()).then(
-                        (success) => {
-                          if (success) setEditingId(null);
-                        },
-                      );
+                      void onRename(tag.id, editName.trim()).then((success) => {
+                        if (success) setEditingId(null);
+                      });
                     }}
                   >
                     保存
@@ -172,14 +166,14 @@ export const CategoryDialog = ({
                 </>
               ) : (
                 <>
-                  <span className="category-name">{category.name}</span>
-                  <span className="category-count">
-                    {skillCounts[category.id] ?? 0}
+                  <span className="tag-name">{tag.name}</span>
+                  <span className="tag-count">
+                    {skillCounts[tag.id] ?? 0} 个技能
                   </span>
                   <button
                     className="icon-button"
                     type="button"
-                    aria-label={`上移 ${category.name}`}
+                    aria-label={`上移 ${tag.name}`}
                     title="上移"
                     disabled={busy || index === 0}
                     onClick={() => reorder(index, -1)}
@@ -189,9 +183,9 @@ export const CategoryDialog = ({
                   <button
                     className="icon-button"
                     type="button"
-                    aria-label={`下移 ${category.name}`}
+                    aria-label={`下移 ${tag.name}`}
                     title="下移"
-                    disabled={busy || index === categories.length - 1}
+                    disabled={busy || index === tags.length - 1}
                     onClick={() => reorder(index, 1)}
                   >
                     <ArrowDown aria-hidden="true" size={16} />
@@ -199,12 +193,12 @@ export const CategoryDialog = ({
                   <button
                     className="icon-button"
                     type="button"
-                    aria-label={`编辑 ${category.name}`}
+                    aria-label={`编辑 ${tag.name}`}
                     title="编辑"
                     disabled={busy || deleteId !== null}
                     onClick={() => {
-                      setEditingId(category.id);
-                      setEditName(category.name);
+                      setEditingId(tag.id);
+                      setEditName(tag.name);
                     }}
                   >
                     <Pencil aria-hidden="true" size={16} />
@@ -212,10 +206,10 @@ export const CategoryDialog = ({
                   <button
                     className="icon-button"
                     type="button"
-                    aria-label={`删除 ${category.name}`}
+                    aria-label={`删除 ${tag.name}`}
                     title="删除"
                     disabled={busy || deleteId !== null}
-                    onClick={() => setDeleteId(category.id)}
+                    onClick={() => setDeleteId(tag.id)}
                   >
                     <Trash2 aria-hidden="true" size={16} />
                   </button>
@@ -225,7 +219,7 @@ export const CategoryDialog = ({
           ))}
         </ul>
         <form
-          className="new-category-form"
+          className="new-tag-form"
           onSubmit={(event) => {
             event.preventDefault();
             const name = newName.trim();
@@ -236,7 +230,7 @@ export const CategoryDialog = ({
           }}
         >
           <input
-            aria-label="新分类名称"
+            aria-label="新标签名称"
             value={newName}
             onChange={(event) => setNewName(event.target.value)}
           />
@@ -244,7 +238,7 @@ export const CategoryDialog = ({
             type="submit"
             disabled={busy || newName.trim().length === 0}
           >
-            新建分类
+            新建标签
           </button>
         </form>
       </div>
