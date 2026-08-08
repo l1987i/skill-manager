@@ -983,14 +983,21 @@ test.describe.serial('Skill Manager real browser workflow', () => {
       expect(box.right).toBeLessThanOrEqual(viewport.width);
       expect(box.bottom).toBeLessThanOrEqual(viewport.height);
     };
+    const expectWithinSidebar = (box: (typeof chipLayout.chips)[number]) => {
+      expect(box.left).toBeGreaterThanOrEqual(chipLayout.sidebar.left - 1);
+      expect(box.top).toBeGreaterThanOrEqual(chipLayout.sidebar.top - 1);
+      expect(box.right).toBeLessThanOrEqual(chipLayout.sidebar.right + 1);
+      expect(box.bottom).toBeLessThanOrEqual(chipLayout.sidebar.bottom + 1);
+    };
     expect(chipLayout.distinctRows).toBeGreaterThanOrEqual(2);
     expect(chipLayout.scrollWidth).toBeLessThanOrEqual(chipLayout.clientWidth);
     expect(chipLayout.controlsOverlapRegion).toBe(false);
+    expectWithinSidebar(chipLayout.chipList);
     expectWithinViewport(chipLayout.chipList);
+    expectWithinSidebar(chipLayout.region);
     expectWithinViewport(chipLayout.region);
     for (const chip of chipLayout.chips) {
-      expect(chip.left).toBeGreaterThanOrEqual(chipLayout.sidebar.left);
-      expect(chip.right).toBeLessThanOrEqual(chipLayout.sidebar.right);
+      expectWithinSidebar(chip);
       expectWithinViewport(chip);
     }
     await expectNoOverlap(
