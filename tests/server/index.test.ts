@@ -23,6 +23,7 @@ import {
   startServer,
 } from '../../src/server/index.js';
 import { UserStore } from '../../src/server/store.js';
+import { BUILTIN_TAGS } from '../../src/server/tagger.js';
 import { makeSnapshot } from '../helpers/server-fakes.js';
 
 const configFor = (directory: string): ManagerConfig => ({
@@ -241,13 +242,25 @@ describe('server startup', () => {
       .set('Host', 'localhost:43127');
     const userData = JSON.parse(
       await readFile(dependencies.config.userDataPath, 'utf8'),
-    ) as { version: number };
+    ) as {
+      version: number;
+      tags: Array<{ id: string }>;
+      disabledRuleKeys: string[];
+      skills: Record<string, unknown>;
+    };
 
     expect(tokenMode).toBe(0o600);
     expect(await readFile(dependencies.config.tokenPath, 'utf8')).toBe(
       initialToken,
     );
-    expect(userData.version).toBe(1);
+    expect(userData).toMatchObject({
+      version: 2,
+      disabledRuleKeys: [],
+      skills: {},
+    });
+    expect(userData.tags.map(({ id }) => id)).toEqual(
+      BUILTIN_TAGS.map(({ id }) => id),
+    );
     expect(listen).toHaveBeenCalledWith(
       expect.any(Function),
       43127,

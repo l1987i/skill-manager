@@ -29,7 +29,7 @@ describe('App inventory', () => {
     expect(screen.getByText('把粗略产品想法整理成清晰方案。')).toBeInTheDocument();
     expect(screen.getByText('先明确目标用户、场景和成功标准。')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: '全部技能，2 项' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: '产品策划，1 项' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '产品设计，1 项' })).toBeInTheDocument();
 
     fireEvent.change(screen.getByRole('searchbox', { name: '搜索技能' }), {
       target: { value: 'prd 前使用' },
@@ -47,24 +47,53 @@ describe('App inventory', () => {
     expect(screen.getByTestId('inventory-results')).toHaveClass('skill-list');
   });
 
-  it('combines collection, source, and health controls accessibly', async () => {
+  it('combines scope, multi-tag, source, and health controls accessibly', async () => {
     render(<App api={createFakeApi()} />);
     await screen.findByText('PM Make');
 
     expect(screen.getByRole('button', { name: '收藏，1 项' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: '未分类，1 项' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '无标签，0 项' })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: '无标签，0 项' }));
+    expect(screen.getByText('没有符合条件的技能')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '全部技能，2 项' }));
 
     fireEvent.click(screen.getByRole('button', { name: '收藏，1 项' }));
     expect(screen.getByText('PM Make')).toBeInTheDocument();
     expect(screen.queryByText('Skill Review')).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: '全部技能，2 项' }));
-    const sourceFilters = screen.getByRole('group', { name: '来源筛选' });
-    fireEvent.click(within(sourceFilters).getByRole('button', { name: 'Agents，1 项' }));
+    fireEvent.change(screen.getByRole('combobox', { name: '工具栏来源筛选' }), {
+      target: { value: 'agents' },
+    });
     expect(screen.queryByText('PM Make')).not.toBeInTheDocument();
     expect(screen.getByText('Skill Review')).toBeInTheDocument();
-    fireEvent.click(within(sourceFilters).getByRole('button', { name: 'Codex，1 项' }));
+    fireEvent.change(screen.getByRole('combobox', { name: '工具栏来源筛选' }), {
+      target: { value: 'all' },
+    });
     expect(screen.getByText('PM Make')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: '常用，2 项' }));
+    expect(screen.getByText('PM Make')).toBeInTheDocument();
+    expect(screen.getByText('Skill Review')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '常用，2 项' }));
+    expect(screen.getByText('PM Make')).toBeInTheDocument();
+    expect(screen.getByText('Skill Review')).toBeInTheDocument();
+
+    fireEvent.click(
+      screen.getByRole('checkbox', { name: '加入组合筛选 产品设计' }),
+    );
+    fireEvent.click(
+      screen.getByRole('checkbox', { name: '加入组合筛选 常用' }),
+    );
+    expect(screen.getByText('PM Make')).toBeInTheDocument();
+    expect(screen.queryByText('Skill Review')).not.toBeInTheDocument();
+    fireEvent.click(
+      screen.getByRole('checkbox', { name: '移出组合筛选 产品设计' }),
+    );
+    fireEvent.click(
+      screen.getByRole('checkbox', { name: '移出组合筛选 常用' }),
+    );
 
     const healthFilters = screen.getByRole('group', { name: '状态筛选' });
     fireEvent.click(within(healthFilters).getByRole('button', { name: '有警告，1 项' }));
@@ -83,27 +112,25 @@ describe('App inventory', () => {
     });
     expect(screen.getByRole('button', { name: '全部技能，1 项' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: '收藏，0 项' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: '未分类，1 项' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: '产品策划，0 项' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Codex，0 项' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Agents，1 项' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '无标签，0 项' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '产品设计，0 项' })).toBeInTheDocument();
 
     fireEvent.change(screen.getByRole('searchbox', { name: '搜索技能' }), {
       target: { value: '' },
     });
-    fireEvent.click(screen.getByRole('button', { name: 'Agents，1 项' }));
+    fireEvent.change(screen.getByRole('combobox', { name: '工具栏来源筛选' }), {
+      target: { value: 'agents' },
+    });
     expect(screen.getByRole('button', { name: '全部技能，1 项' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: '收藏，0 项' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: '产品策划，0 项' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Codex，1 项' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Agents，1 项' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '产品设计，0 项' })).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('button', { name: 'Agents，1 项' }));
+    fireEvent.change(screen.getByRole('combobox', { name: '工具栏来源筛选' }), {
+      target: { value: 'all' },
+    });
     fireEvent.click(screen.getByRole('button', { name: '有警告，1 项' }));
     expect(screen.getByRole('button', { name: '全部技能，1 项' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: '未分类，1 项' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Codex，0 项' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Agents，1 项' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '无标签，0 项' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: '正常，1 项' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: '有警告，1 项' })).toBeInTheDocument();
   });
@@ -231,46 +258,51 @@ describe('App inventory', () => {
     expect(screen.getByTestId('inventory-results')).toHaveClass('skill-grid');
   });
 
-  it('reconciles a persisted category that no longer exists', async () => {
+  it('removes missing persisted tags without resetting scope or source', async () => {
     window.localStorage.setItem(
       PREFERENCES_KEY,
       JSON.stringify({
-        version: 1,
+        version: 2,
         view: 'grid',
-        sources: [],
+        source: 'agents',
         health: [],
-        collection: { kind: 'category', categoryId: 'deleted-category' },
+        scope: 'favorites',
+        selectedTagIds: ['deleted-tag', 'custom:frequent'],
       }),
     );
     render(<App api={createFakeApi()} />);
 
-    expect(await screen.findByText('PM Make')).toBeInTheDocument();
-    expect(screen.getByText('Skill Review')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: '全部技能，2 项' })).toHaveAttribute(
+    expect(await screen.findByText('没有符合条件的技能')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '收藏，0 项' })).toHaveAttribute(
       'aria-current',
       'page',
     );
+    expect(screen.getByRole('combobox', { name: '工具栏来源筛选' })).toHaveValue(
+      'agents',
+    );
     await waitFor(() =>
       expect(JSON.parse(window.localStorage.getItem(PREFERENCES_KEY) ?? '{}')).toMatchObject({
-        collection: { kind: 'all' },
+        scope: 'favorites',
+        source: 'agents',
+        selectedTagIds: ['custom:frequent'],
       }),
     );
   });
 
-  it('reconciles the selected category when a rescan removes it', async () => {
+  it('removes invalid selected tags after a rescan without resetting scope', async () => {
     const api = createFakeApi();
     const rescanned = makeClientInventory({
-      categories: [],
+      tags: [],
       skills: makeClientInventory().skills.map((skill) => ({
         ...skill,
-        categoryId: null,
+        tagIds: [],
       })),
     });
     api.rescan.mockResolvedValueOnce(rescanned);
     render(<App api={api} />);
     await screen.findByText('PM Make');
 
-    fireEvent.click(screen.getByRole('button', { name: '产品策划，1 项' }));
+    fireEvent.click(screen.getByRole('button', { name: '产品设计，1 项' }));
     expect(screen.queryByText('Skill Review')).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: '重新扫描' }));
 
@@ -281,7 +313,8 @@ describe('App inventory', () => {
     );
     await waitFor(() =>
       expect(JSON.parse(window.localStorage.getItem(PREFERENCES_KEY) ?? '{}')).toMatchObject({
-        collection: { kind: 'all' },
+        scope: 'all',
+        selectedTagIds: [],
       }),
     );
   });
@@ -364,7 +397,7 @@ describe('App operational states', () => {
         makeClientSkill({
           id: 'current-api',
           title: 'Current API Skill',
-          categoryId: null,
+          tagIds: [],
         }),
       ],
     });
@@ -397,7 +430,7 @@ describe('App operational states', () => {
         makeClientSkill({
           id: 'current-api',
           title: 'Current API Skill',
-          categoryId: null,
+          tagIds: [],
         }),
       ],
     });
@@ -446,10 +479,10 @@ describe('browser API', () => {
     await api.getInventory();
     await api.rescan();
     await api.updateSkill('pm/make', { favorite: true });
-    await api.createCategory('产品');
-    await api.renameCategory('category/1', '产品工作');
-    await api.reorderCategories(['category/2', 'category/1']);
-    await api.deleteCategory('category/1', { confirm: true });
+    await api.createTag('产品');
+    await api.renameTag('tag/1', '产品工作');
+    await api.reorderTags(['tag/2', 'tag/1']);
+    await api.deleteTag('tag/1', { confirm: true });
 
     expect(fetchMock).toHaveBeenNthCalledWith(1, '/api/inventory', {
       headers: { Accept: 'application/json' },
@@ -472,7 +505,7 @@ describe('browser API', () => {
       },
       body: JSON.stringify({ favorite: true }),
     });
-    expect(fetchMock).toHaveBeenNthCalledWith(4, '/api/categories', {
+    expect(fetchMock).toHaveBeenNthCalledWith(4, '/api/tags', {
       method: 'POST',
       headers: {
         Accept: 'application/json',
@@ -483,7 +516,7 @@ describe('browser API', () => {
     });
     expect(fetchMock).toHaveBeenNthCalledWith(
       5,
-      '/api/categories/category%2F1',
+      '/api/tags/tag%2F1',
       {
         method: 'PATCH',
         headers: {
@@ -494,7 +527,7 @@ describe('browser API', () => {
         body: JSON.stringify({ name: '产品工作' }),
       },
     );
-    expect(fetchMock).toHaveBeenNthCalledWith(6, '/api/categories/order', {
+    expect(fetchMock).toHaveBeenNthCalledWith(6, '/api/tags/order', {
       method: 'PUT',
       headers: {
         Accept: 'application/json',
@@ -502,12 +535,12 @@ describe('browser API', () => {
         'x-skill-manager-token': 'secret-token',
       },
       body: JSON.stringify({
-        orderedCategoryIds: ['category/2', 'category/1'],
+        orderedTagIds: ['tag/2', 'tag/1'],
       }),
     });
     expect(fetchMock).toHaveBeenNthCalledWith(
       7,
-      '/api/categories/category%2F1',
+      '/api/tags/tag%2F1',
       {
         method: 'DELETE',
         headers: {

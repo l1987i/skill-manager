@@ -13,7 +13,7 @@ import { ApiError } from '../../src/client/api.js';
 import {
   createFakeApi,
   deferred,
-  makeClientCategory,
+  makeClientTag,
   makeClientInventory,
   makeClientSkill,
 } from '../helpers/client-fakes.js';
@@ -57,11 +57,11 @@ describe('skill detail editing', () => {
     expect(screen.queryByRole('option', { name: 'PM Make' })).not.toBeInTheDocument();
   });
 
-  it('favorites immediately and explicitly saves category and note edits', async () => {
+  it('favorites immediately and explicitly saves multiple tags and note edits', async () => {
     const api = createFakeApi(
       makeClientInventory({
         skills: [
-          makeClientSkill({ favorite: false, categoryId: null, note: '' }),
+          makeClientSkill({ favorite: false, tagIds: [], note: '' }),
         ],
       }),
     );
@@ -69,9 +69,8 @@ describe('skill detail editing', () => {
 
     fireEvent.click(await screen.findByRole('button', { name: 'PM Make' }));
     fireEvent.click(screen.getByRole('button', { name: '收藏 PM Make' }));
-    fireEvent.change(screen.getByRole('combobox', { name: '分类' }), {
-      target: { value: 'product' },
-    });
+    fireEvent.click(screen.getByRole('checkbox', { name: '产品设计' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: '常用' }));
     fireEvent.change(screen.getByRole('textbox', { name: '备注' }), {
       target: { value: 'PRD 前使用' },
     });
@@ -82,7 +81,7 @@ describe('skill detail editing', () => {
         favorite: true,
       });
       expect(api.updateSkill).toHaveBeenNthCalledWith(2, 'pm-make', {
-        categoryId: 'product',
+        tagIds: ['builtin:product-design', 'custom:frequent'],
         note: 'PRD 前使用',
       });
     });
@@ -90,7 +89,8 @@ describe('skill detail editing', () => {
       'aria-pressed',
       'true',
     );
-    expect(screen.getByRole('combobox', { name: '分类' })).toHaveValue('product');
+    expect(screen.getByRole('checkbox', { name: '产品设计' })).toBeChecked();
+    expect(screen.getByRole('checkbox', { name: '常用' })).toBeChecked();
     expect(screen.getByRole('textbox', { name: '备注' })).toHaveValue('PRD 前使用');
     expect(screen.getByRole('button', { name: '保存' })).toBeDisabled();
   });
@@ -379,104 +379,111 @@ describe('skill detail editing', () => {
   });
 });
 
-describe('category management', () => {
-  it('keeps category creation dialog modal and open while the write is pending', async () => {
+describe('tag management', () => {
+  it('keeps tag creation dialog modal and open while the write is pending', async () => {
     const create = deferred<
-      Awaited<ReturnType<ReturnType<typeof createFakeApi>['createCategory']>>
+      Awaited<ReturnType<ReturnType<typeof createFakeApi>['createTag']>>
     >();
     const api = createFakeApi();
-    api.createCategory.mockReturnValueOnce(create.promise);
+    api.createTag.mockReturnValueOnce(create.promise);
     render(<App api={api} />);
-    await screen.findByRole('button', { name: 'PM Make' });
-    fireEvent.click(screen.getByRole('button', { name: '管理分类' }));
-    const dialog = screen.getByRole('dialog', { name: '管理分类' });
-    fireEvent.change(within(dialog).getByRole('textbox', { name: '新分类名称' }), {
+    fireEvent.click(await screen.findByRole('button', { name: 'PM Make' }));
+    fireEvent.click(screen.getByRole('button', { name: '管理标签' }));
+    const dialog = screen.getByRole('dialog', { name: '管理标签' });
+    fireEvent.change(within(dialog).getByRole('textbox', { name: '新标签名称' }), {
       target: { value: '调研' },
     });
-    fireEvent.click(within(dialog).getByRole('button', { name: '新建分类' }));
+    fireEvent.click(within(dialog).getByRole('button', { name: '新建标签' }));
 
-    const close = within(dialog).getByRole('button', { name: '关闭分类管理' });
+    const close = within(dialog).getByRole('button', { name: '关闭标签管理' });
     expect(close).toBeDisabled();
+    expect(screen.getByRole('button', { name: '重新扫描' })).toBeDisabled();
+    expect(screen.getByRole('status', { name: '库存写入状态' })).toHaveTextContent(
+      '请等待标签修改完成后再扫描',
+    );
+    expect(screen.getByRole('button', { name: '取消收藏 PM Make' })).toBeDisabled();
+    expect(screen.getByRole('checkbox', { name: '产品设计' })).toBeDisabled();
+    expect(screen.getByRole('textbox', { name: '备注' })).toBeDisabled();
+    fireEvent.click(screen.getByRole('button', { name: '取消收藏 PM Make' }));
+    expect(api.updateSkill).not.toHaveBeenCalled();
     fireEvent.keyDown(document, { key: 'Escape' });
     fireEvent.click(document.querySelector('.modal-backdrop')!);
-    expect(screen.getByRole('dialog', { name: '管理分类' })).toBeInTheDocument();
+    expect(screen.getByRole('dialog', { name: '管理标签' })).toBeInTheDocument();
 
     await act(async () => {
-      create.reject(new ApiError('WRITE_FAILED', '创建分类失败', 500));
+      create.reject(new ApiError('WRITE_FAILED', '创建标签失败', 500));
       await create.promise.catch(() => undefined);
     });
     expect(await within(dialog).findByRole('alert')).toHaveTextContent(
-      '创建分类失败',
+      '创建标签失败',
     );
-    expect(screen.getByRole('dialog', { name: '管理分类' })).toBeInTheDocument();
+    expect(screen.getByRole('dialog', { name: '管理标签' })).toBeInTheDocument();
     expect(close).toBeEnabled();
     fireEvent.click(document.querySelector('.modal-backdrop')!);
-    expect(screen.queryByRole('dialog', { name: '管理分类' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('dialog', { name: '管理标签' })).not.toBeInTheDocument();
   });
 
   it('keeps destructive confirmation open while deletion is pending or fails', async () => {
     const deletion = deferred<
-      Awaited<ReturnType<ReturnType<typeof createFakeApi>['deleteCategory']>>
+      Awaited<ReturnType<ReturnType<typeof createFakeApi>['deleteTag']>>
     >();
     const api = createFakeApi();
-    api.deleteCategory.mockReturnValueOnce(deletion.promise);
+    api.deleteTag.mockReturnValueOnce(deletion.promise);
     render(<App api={api} />);
     await screen.findByRole('button', { name: 'PM Make' });
-    fireEvent.click(screen.getByRole('button', { name: '管理分类' }));
-    const dialog = screen.getByRole('dialog', { name: '管理分类' });
-    fireEvent.click(within(dialog).getByRole('button', { name: '删除 产品策划' }));
+    fireEvent.click(screen.getByRole('button', { name: '管理标签' }));
+    const dialog = screen.getByRole('dialog', { name: '管理标签' });
+    fireEvent.click(within(dialog).getByRole('button', { name: '删除 产品设计' }));
     fireEvent.click(
-      within(dialog).getByRole('button', { name: '确认删除 产品策划' }),
+      within(dialog).getByRole('button', { name: '确认删除 产品设计' }),
     );
 
     expect(
-      within(dialog).getByRole('button', { name: '关闭分类管理' }),
+      within(dialog).getByRole('button', { name: '关闭标签管理' }),
     ).toBeDisabled();
     fireEvent.keyDown(document, { key: 'Escape' });
     fireEvent.click(document.querySelector('.modal-backdrop')!);
-    expect(screen.getByRole('dialog', { name: '管理分类' })).toBeInTheDocument();
+    expect(screen.getByRole('dialog', { name: '管理标签' })).toBeInTheDocument();
 
     await act(async () => {
-      deletion.reject(new ApiError('WRITE_FAILED', '删除分类失败', 500));
+      deletion.reject(new ApiError('WRITE_FAILED', '删除标签失败', 500));
       await deletion.promise.catch(() => undefined);
     });
     expect(await within(dialog).findByRole('alert')).toHaveTextContent(
-      '删除分类失败',
+      '删除标签失败',
     );
     expect(
-      within(dialog).getByRole('button', { name: '确认删除 产品策划' }),
+      within(dialog).getByRole('button', { name: '确认删除 产品设计' }),
     ).toBeEnabled();
     fireEvent.click(within(dialog).getByRole('button', { name: '取消' }));
-    const close = within(dialog).getByRole('button', { name: '关闭分类管理' });
+    const close = within(dialog).getByRole('button', { name: '关闭标签管理' });
     expect(close).toBeEnabled();
     fireEvent.click(close);
-    expect(screen.queryByRole('dialog', { name: '管理分类' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('dialog', { name: '管理标签' })).not.toBeInTheDocument();
   });
 
-  it('blocks category management without resetting a dirty Skill draft', async () => {
+  it('blocks tag management without resetting a dirty Skill draft', async () => {
     render(<App api={createFakeApi()} />);
     fireEvent.click(await screen.findByRole('button', { name: 'PM Make' }));
-    fireEvent.change(screen.getByRole('combobox', { name: '分类' }), {
-      target: { value: '' },
-    });
+    fireEvent.click(screen.getByRole('checkbox', { name: '产品设计' }));
     fireEvent.change(screen.getByRole('textbox', { name: '备注' }), {
-      target: { value: '尚未保存的分类草稿' },
+      target: { value: '尚未保存的标签草稿' },
     });
 
-    fireEvent.click(screen.getByRole('button', { name: '管理分类' }));
+    fireEvent.click(screen.getByRole('button', { name: '管理标签' }));
 
-    expect(screen.queryByRole('dialog', { name: '管理分类' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('dialog', { name: '管理标签' })).not.toBeInTheDocument();
     expect(screen.getByRole('alert')).toHaveTextContent(
       '请先保存或取消当前修改',
     );
-    expect(screen.getByRole('combobox', { name: '分类' })).toHaveValue('');
+    expect(screen.getByRole('checkbox', { name: '产品设计' })).not.toBeChecked();
     expect(screen.getByRole('textbox', { name: '备注' })).toHaveValue(
-      '尚未保存的分类草稿',
+      '尚未保存的标签草稿',
     );
 
     fireEvent.click(screen.getByRole('button', { name: '取消' }));
-    fireEvent.click(screen.getByRole('button', { name: '管理分类' }));
-    expect(screen.getByRole('dialog', { name: '管理分类' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '管理标签' }));
+    expect(screen.getByRole('dialog', { name: '管理标签' })).toBeInTheDocument();
   });
 
   it('blocks deletion during a pending Skill save, then deletes after it settles', async () => {
@@ -492,12 +499,12 @@ describe('category management', () => {
     });
     fireEvent.click(screen.getByRole('button', { name: '保存' }));
 
-    fireEvent.click(screen.getByRole('button', { name: '管理分类' }));
-    expect(screen.queryByRole('dialog', { name: '管理分类' })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '管理标签' }));
+    expect(screen.queryByRole('dialog', { name: '管理标签' })).not.toBeInTheDocument();
     expect(screen.getByRole('alert')).toHaveTextContent(
       '请等待当前技能修改完成',
     );
-    expect(api.deleteCategory).not.toHaveBeenCalled();
+    expect(api.deleteTag).not.toHaveBeenCalled();
 
     await act(async () => {
       save.resolve({
@@ -505,7 +512,8 @@ describe('category management', () => {
         userState: {
           skillId: 'pm-make',
           favorite: true,
-          categoryId: 'product',
+          tagIds: ['builtin:product-design', 'custom:frequent'],
+          tagsInitialized: true,
           note: '保存后再删除',
           updatedAt: '2026-08-07T00:00:00.000Z',
           firstSeenAt: '2026-08-07T00:00:00.000Z',
@@ -519,20 +527,20 @@ describe('category management', () => {
       expect(screen.getByRole('button', { name: '保存' })).toBeDisabled(),
     );
 
-    fireEvent.click(screen.getByRole('button', { name: '管理分类' }));
-    const dialog = screen.getByRole('dialog', { name: '管理分类' });
-    fireEvent.click(within(dialog).getByRole('button', { name: '删除 产品策划' }));
+    fireEvent.click(screen.getByRole('button', { name: '管理标签' }));
+    const dialog = screen.getByRole('dialog', { name: '管理标签' });
+    fireEvent.click(within(dialog).getByRole('button', { name: '删除 产品设计' }));
     fireEvent.click(
-      within(dialog).getByRole('button', { name: '确认删除 产品策划' }),
+      within(dialog).getByRole('button', { name: '确认删除 产品设计' }),
     );
-    await waitFor(() => expect(api.deleteCategory).toHaveBeenCalledTimes(1));
-    expect(screen.getByRole('combobox', { name: '分类' })).toHaveValue('');
+    await waitFor(() => expect(api.deleteTag).toHaveBeenCalledTimes(1));
+    expect(screen.getByRole('checkbox', { name: '常用' })).toBeChecked();
     expect(screen.getByRole('textbox', { name: '备注' })).toHaveValue(
       '保存后再删除',
     );
   });
 
-  it('blocks category management while a favorite mutation is pending', async () => {
+  it('blocks tag management while a favorite mutation is pending', async () => {
     const favorite = deferred<
       Awaited<ReturnType<ReturnType<typeof createFakeApi>['updateSkill']>>
     >();
@@ -546,8 +554,8 @@ describe('category management', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'PM Make' }));
     fireEvent.click(screen.getByRole('button', { name: '收藏 PM Make' }));
 
-    fireEvent.click(screen.getByRole('button', { name: '管理分类' }));
-    expect(screen.queryByRole('dialog', { name: '管理分类' })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '管理标签' }));
+    expect(screen.queryByRole('dialog', { name: '管理标签' })).not.toBeInTheDocument();
     expect(screen.getByRole('alert')).toHaveTextContent(
       '请等待当前技能修改完成',
     );
@@ -558,42 +566,45 @@ describe('category management', () => {
     });
   });
 
-  it('creates, renames, and reorders trimmed category names', async () => {
-    const design = makeClientCategory({ id: 'design', name: '设计' });
+  it('creates, renames, and reorders trimmed tag names', async () => {
+    const design = makeClientTag({ id: 'custom:design', name: '设计', ruleKey: null });
     const api = createFakeApi(
       makeClientInventory({
-        categories: [makeClientCategory(), design],
+        tags: [makeClientTag(), design],
       }),
     );
     render(<App api={api} />);
     await screen.findByRole('button', { name: 'PM Make' });
 
-    fireEvent.click(screen.getByRole('button', { name: '管理分类' }));
-    const dialog = screen.getByRole('dialog', { name: '管理分类' });
-    fireEvent.change(within(dialog).getByRole('textbox', { name: '新分类名称' }), {
+    fireEvent.click(screen.getByRole('button', { name: '管理标签' }));
+    const dialog = screen.getByRole('dialog', { name: '管理标签' });
+    fireEvent.change(within(dialog).getByRole('textbox', { name: '新标签名称' }), {
       target: { value: '  调研  ' },
     });
-    fireEvent.click(within(dialog).getByRole('button', { name: '新建分类' }));
-    await waitFor(() => expect(api.createCategory).toHaveBeenCalledWith('调研'));
+    fireEvent.click(within(dialog).getByRole('button', { name: '新建标签' }));
+    await waitFor(() => expect(api.createTag).toHaveBeenCalledWith('调研'));
     expect(within(dialog).getByText('调研')).toBeInTheDocument();
 
-    fireEvent.click(within(dialog).getByRole('button', { name: '编辑 产品策划' }));
+    fireEvent.click(within(dialog).getByRole('button', { name: '编辑 产品设计' }));
     fireEvent.change(
-      within(dialog).getByRole('textbox', { name: '分类名称 产品策划' }),
+      within(dialog).getByRole('textbox', { name: '标签名称 产品设计' }),
       { target: { value: '  产品工作  ' } },
     );
     fireEvent.click(within(dialog).getByRole('button', { name: '保存' }));
     await waitFor(() =>
-      expect(api.renameCategory).toHaveBeenCalledWith('product', '产品工作'),
+      expect(api.renameTag).toHaveBeenCalledWith(
+        'builtin:product-design',
+        '产品工作',
+      ),
     );
     expect(within(dialog).getByText('产品工作')).toBeInTheDocument();
 
     fireEvent.click(within(dialog).getByRole('button', { name: '下移 产品工作' }));
     await waitFor(() =>
-      expect(api.reorderCategories).toHaveBeenCalledWith([
-        'design',
-        'product',
-        'category-1',
+      expect(api.reorderTags).toHaveBeenCalledWith([
+        'custom:design',
+        'builtin:product-design',
+        'custom:tag-1',
       ]),
     );
     const rows = within(dialog).getAllByRole('listitem');
@@ -610,25 +621,25 @@ describe('category management', () => {
     const api = createFakeApi();
     render(<App api={api} />);
     fireEvent.click(await screen.findByRole('button', { name: 'PM Make' }));
-    fireEvent.click(screen.getByRole('button', { name: '管理分类' }));
-    const dialog = screen.getByRole('dialog', { name: '管理分类' });
+    fireEvent.click(screen.getByRole('button', { name: '管理标签' }));
+    const dialog = screen.getByRole('dialog', { name: '管理标签' });
 
-    fireEvent.click(within(dialog).getByRole('button', { name: '删除 产品策划' }));
+    fireEvent.click(within(dialog).getByRole('button', { name: '删除 产品设计' }));
     expect(dialog).toHaveTextContent(
-      '删除“产品策划”后，1 个技能将移至“未分类”。',
+      '删除“产品设计”后，1 个技能将移除此标签。',
     );
-    expect(api.deleteCategory).not.toHaveBeenCalled();
+    expect(api.deleteTag).not.toHaveBeenCalled();
     fireEvent.click(
-      within(dialog).getByRole('button', { name: '确认删除 产品策划' }),
+      within(dialog).getByRole('button', { name: '确认删除 产品设计' }),
     );
 
     await waitFor(() =>
-      expect(api.deleteCategory).toHaveBeenCalledWith('product', {
+      expect(api.deleteTag).toHaveBeenCalledWith('builtin:product-design', {
         confirm: true,
       }),
     );
-    expect(screen.getByRole('button', { name: '未分类，2 项' })).toBeInTheDocument();
-    expect(screen.getByRole('combobox', { name: '分类' })).toHaveValue('');
+    expect(screen.queryByRole('checkbox', { name: '产品设计' })).not.toBeInTheDocument();
+    expect(screen.getByRole('checkbox', { name: '常用' })).toBeChecked();
     expect(screen.getByRole('textbox', { name: '备注' })).toHaveValue('PRD 前使用');
     expect(screen.getByRole('button', { name: '取消收藏 PM Make' })).toBeInTheDocument();
   });
@@ -641,44 +652,44 @@ describe('category management', () => {
     });
     expect(screen.queryByRole('option', { name: 'PM Make' })).not.toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('button', { name: '管理分类' }));
-    const dialog = screen.getByRole('dialog', { name: '管理分类' });
-    fireEvent.click(within(dialog).getByRole('button', { name: '删除 产品策划' }));
+    fireEvent.click(screen.getByRole('button', { name: '管理标签' }));
+    const dialog = screen.getByRole('dialog', { name: '管理标签' });
+    fireEvent.click(within(dialog).getByRole('button', { name: '删除 产品设计' }));
     expect(dialog).toHaveTextContent(
-      '删除“产品策划”后，1 个技能将移至“未分类”。',
+      '删除“产品设计”后，1 个技能将移除此标签。',
     );
   });
 
   it('keeps delete confirmation and reports a failed mutation for retry', async () => {
     const api = createFakeApi();
-    api.deleteCategory.mockRejectedValueOnce(
-      new ApiError('WRITE_FAILED', '无法删除分类', 500),
+    api.deleteTag.mockRejectedValueOnce(
+      new ApiError('WRITE_FAILED', '无法删除标签', 500),
     );
     render(<App api={api} />);
     await screen.findByRole('button', { name: 'PM Make' });
-    fireEvent.click(screen.getByRole('button', { name: '管理分类' }));
-    const dialog = screen.getByRole('dialog', { name: '管理分类' });
-    fireEvent.click(within(dialog).getByRole('button', { name: '删除 产品策划' }));
+    fireEvent.click(screen.getByRole('button', { name: '管理标签' }));
+    const dialog = screen.getByRole('dialog', { name: '管理标签' });
+    fireEvent.click(within(dialog).getByRole('button', { name: '删除 产品设计' }));
     fireEvent.click(
-      within(dialog).getByRole('button', { name: '确认删除 产品策划' }),
+      within(dialog).getByRole('button', { name: '确认删除 产品设计' }),
     );
 
     expect(await within(dialog).findByRole('alert')).toHaveTextContent(
-      '无法删除分类',
+      '无法删除标签',
     );
     expect(
-      within(dialog).getByRole('button', { name: '确认删除 产品策划' }),
+      within(dialog).getByRole('button', { name: '确认删除 产品设计' }),
     ).toBeEnabled();
     fireEvent.keyDown(document, { key: 'Escape' });
-    expect(screen.getByRole('dialog', { name: '管理分类' })).toBeInTheDocument();
+    expect(screen.getByRole('dialog', { name: '管理标签' })).toBeInTheDocument();
   });
 
   it('traps focus, closes with Escape, and restores the opener focus', async () => {
     render(<App api={createFakeApi()} />);
     await screen.findByRole('button', { name: 'PM Make' });
-    const opener = screen.getByRole('button', { name: '管理分类' });
+    const opener = screen.getByRole('button', { name: '管理标签' });
     fireEvent.click(opener);
-    const dialog = screen.getByRole('dialog', { name: '管理分类' });
+    const dialog = screen.getByRole('dialog', { name: '管理标签' });
     const buttons = within(dialog).getAllByRole('button');
     const first = buttons[0]!;
     const last = buttons.at(-1)!;
@@ -688,13 +699,13 @@ describe('category management', () => {
     expect(first).toHaveFocus();
 
     fireEvent.keyDown(document, { key: 'Escape' });
-    expect(screen.queryByRole('dialog', { name: '管理分类' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('dialog', { name: '管理标签' })).not.toBeInTheDocument();
     await waitFor(() => expect(opener).toHaveFocus());
   });
 });
 
 describe('edit lifecycle guards', () => {
-  it('blocks Skill and category writes while a full inventory scan is pending', async () => {
+  it('blocks Skill and tag writes while a full inventory scan is pending', async () => {
     const scan = deferred<ReturnType<typeof makeClientInventory>>();
     const api = createFakeApi();
     api.rescan.mockReturnValueOnce(scan.promise);
@@ -704,9 +715,9 @@ describe('edit lifecycle guards', () => {
 
     expect(screen.getByRole('button', { name: '正在扫描技能' })).toBeDisabled();
     expect(screen.getByRole('button', { name: '取消收藏 PM Make' })).toBeDisabled();
-    expect(screen.getByRole('combobox', { name: '分类' })).toBeDisabled();
+    expect(screen.getByRole('checkbox', { name: '产品设计' })).toBeDisabled();
     expect(screen.getByRole('textbox', { name: '备注' })).toBeDisabled();
-    expect(screen.getByRole('button', { name: '管理分类' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: '管理标签' })).toBeDisabled();
     fireEvent.click(screen.getByRole('button', { name: '取消收藏 PM Make' }));
     expect(api.updateSkill).not.toHaveBeenCalled();
 
@@ -748,7 +759,8 @@ describe('edit lifecycle guards', () => {
         userState: {
           skillId: 'pm-make',
           favorite: true,
-          categoryId: 'product',
+          tagIds: ['builtin:product-design', 'custom:frequent'],
+          tagsInitialized: true,
           note: 'PRD 前使用',
           updatedAt: '2026-08-07T00:00:00.000Z',
           firstSeenAt: '2026-08-07T00:00:00.000Z',
@@ -763,7 +775,7 @@ describe('edit lifecycle guards', () => {
     await waitFor(() => expect(api.rescan).toHaveBeenCalledTimes(1));
   });
 
-  it('blocks scanning for a dirty detail or open category dialog until cancelled', async () => {
+  it('blocks scanning for a dirty detail or open tag dialog until cancelled', async () => {
     const api = createFakeApi();
     render(<App api={api} />);
     fireEvent.click(await screen.findByRole('button', { name: 'PM Make' }));
@@ -778,11 +790,11 @@ describe('edit lifecycle guards', () => {
     fireEvent.click(screen.getByRole('button', { name: '取消' }));
     expect(screen.getByRole('button', { name: '重新扫描' })).toBeEnabled();
 
-    fireEvent.click(screen.getByRole('button', { name: '管理分类' }));
-    expect(screen.getByRole('dialog', { name: '管理分类' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '管理标签' }));
+    expect(screen.getByRole('dialog', { name: '管理标签' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: '重新扫描' })).toBeDisabled();
     expect(screen.getByRole('status', { name: '库存写入状态' })).toHaveTextContent(
-      '请完成或关闭分类管理后再扫描',
+      '请完成或关闭标签管理后再扫描',
     );
     fireEvent.keyDown(document, { key: 'Escape' });
     expect(screen.getByRole('button', { name: '重新扫描' })).toBeEnabled();
@@ -801,7 +813,7 @@ describe('edit lifecycle guards', () => {
             canonicalName: 'skill-review',
             title: 'Skill Review',
             favorite: false,
-            categoryId: null,
+            tagIds: [],
             note: '',
           }),
         ],
@@ -857,7 +869,7 @@ describe('edit lifecycle guards', () => {
     const api = createFakeApi(
       makeClientInventory({
         skills: [
-          makeClientSkill({ favorite: false, categoryId: null, note: '' }),
+          makeClientSkill({ favorite: false, tagIds: [], note: '' }),
         ],
       }),
     );
@@ -878,13 +890,14 @@ describe('edit lifecycle guards', () => {
       favorite.resolve({
         skill: makeClientSkill({
           favorite: true,
-          categoryId: null,
+          tagIds: [],
           note: '',
         }),
         userState: {
           skillId: 'pm-make',
           favorite: true,
-          categoryId: null,
+          tagIds: [],
+          tagsInitialized: true,
           note: '',
           updatedAt: '2026-08-07T00:00:00.000Z',
           firstSeenAt: '2026-08-07T00:00:00.000Z',
@@ -916,7 +929,7 @@ describe('edit lifecycle guards', () => {
             canonicalName: 'current-api',
             title: 'Current API Skill',
             favorite: false,
-            categoryId: null,
+            tagIds: [],
           }),
         ],
       }),
@@ -933,7 +946,8 @@ describe('edit lifecycle guards', () => {
         userState: {
           skillId: 'pm-make',
           favorite: true,
-          categoryId: 'product',
+          tagIds: ['builtin:product-design', 'custom:frequent'],
+          tagsInitialized: true,
           note: 'PRD 前使用',
           updatedAt: '2026-08-07T00:00:00.000Z',
           firstSeenAt: '2026-08-07T00:00:00.000Z',
@@ -950,39 +964,39 @@ describe('edit lifecycle guards', () => {
     expect(screen.queryByText('PM Make')).not.toBeInTheDocument();
   });
 
-  it('ignores a pending category mutation after replacing the API', async () => {
+  it('ignores a pending tag mutation after replacing the API', async () => {
     const stale = deferred<
-      Awaited<ReturnType<ReturnType<typeof createFakeApi>['createCategory']>>
+      Awaited<ReturnType<ReturnType<typeof createFakeApi>['createTag']>>
     >();
     const firstApi = createFakeApi();
-    firstApi.createCategory.mockReturnValueOnce(stale.promise);
+    firstApi.createTag.mockReturnValueOnce(stale.promise);
     const currentApi = createFakeApi(
       makeClientInventory({
-        categories: [makeClientCategory({ id: 'current', name: '当前分类' })],
+        tags: [makeClientTag({ id: 'custom:current', name: '当前标签', ruleKey: null })],
         skills: makeClientInventory().skills.map((skill) => ({
           ...skill,
-          categoryId: null,
+          tagIds: [],
         })),
       }),
     );
     const { rerender } = render(<App api={firstApi} />);
     await screen.findByRole('button', { name: 'PM Make' });
-    fireEvent.click(screen.getByRole('button', { name: '管理分类' }));
-    fireEvent.change(screen.getByRole('textbox', { name: '新分类名称' }), {
-      target: { value: '旧分类' },
+    fireEvent.click(screen.getByRole('button', { name: '管理标签' }));
+    fireEvent.change(screen.getByRole('textbox', { name: '新标签名称' }), {
+      target: { value: '旧标签' },
     });
-    fireEvent.click(screen.getByRole('button', { name: '新建分类' }));
+    fireEvent.click(screen.getByRole('button', { name: '新建标签' }));
 
     rerender(<App api={currentApi} />);
-    expect(await screen.findByRole('button', { name: '当前分类，0 项' })).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: '当前标签，0 项' })).toBeInTheDocument();
     await act(async () => {
       stale.resolve({
-        category: makeClientCategory({ id: 'stale', name: '旧分类' }),
+        tag: makeClientTag({ id: 'custom:stale', name: '旧标签', ruleKey: null }),
       });
       await stale.promise;
     });
-    expect(screen.getByRole('button', { name: '当前分类，0 项' })).toBeInTheDocument();
-    expect(screen.queryByText('旧分类')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '当前标签，0 项' })).toBeInTheDocument();
+    expect(screen.queryByText('旧标签')).not.toBeInTheDocument();
   });
 
   it('does not update state after unmounting with a pending mutation', async () => {
@@ -1005,7 +1019,8 @@ describe('edit lifecycle guards', () => {
         userState: {
           skillId: 'pm-make',
           favorite: true,
-          categoryId: 'product',
+          tagIds: ['builtin:product-design', 'custom:frequent'],
+          tagsInitialized: true,
           note: 'PRD 前使用',
           updatedAt: '2026-08-07T00:00:00.000Z',
           firstSeenAt: '2026-08-07T00:00:00.000Z',

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ChevronDown, FolderCog, Info } from 'lucide-react';
+import { ChevronDown, Info, Tags } from 'lucide-react';
 
 import type {
   InventoryResponse,
@@ -7,7 +7,7 @@ import type {
   UpdateSkillStateRequest,
 } from '../shared/types.js';
 import { ApiError, createBrowserApi, type SkillManagerApi } from './api.js';
-import { CategoryDialog } from './components/CategoryDialog.js';
+import { TagDialog } from './components/TagDialog.js';
 import { DetailPanel } from './components/DetailPanel.js';
 import { Sidebar } from './components/Sidebar.js';
 import { SkillGrid } from './components/SkillGrid.js';
@@ -16,6 +16,7 @@ import { Toolbar } from './components/Toolbar.js';
 import {
   DEFAULT_PREFERENCES,
   deriveFacetCounts,
+  deriveInventoryCounts,
   filterSkills,
   loadPreferences,
   savePreferences,
@@ -105,9 +106,9 @@ export const App = ({ api }: AppProps) => {
   } | null>(null);
   const [favoritePendingId, setFavoritePendingId] = useState<string | null>(null);
   const [savePendingId, setSavePendingId] = useState<string | null>(null);
-  const [categoryDialogOpen, setCategoryDialogOpen] = useState(false);
-  const [categoryBusy, setCategoryBusy] = useState(false);
-  const [categoryError, setCategoryError] = useState('');
+  const [tagDialogOpen, setTagDialogOpen] = useState(false);
+  const [tagBusy, setTagBusy] = useState(false);
+  const [tagError, setTagError] = useState('');
   const [scanNoticesOpen, setScanNoticesOpen] = useState(false);
   const apiGeneration = useRef(0);
   const activeScan = useRef<number | null>(null);
@@ -115,19 +116,20 @@ export const App = ({ api }: AppProps) => {
   const nextMutationId = useRef(0);
   const activeFavorite = useRef<number | null>(null);
   const activeSave = useRef<number | null>(null);
-  const activeCategoryMutation = useRef<number | null>(null);
-  const categoryRevision = useRef(0);
-  const categoryOpener = useRef<HTMLButtonElement>(null);
+  const activeTagMutation = useRef<number | null>(null);
+  const tagRevision = useRef(0);
+  const tagOpener = useRef<HTMLButtonElement>(null);
 
   const acceptInventory = useCallback((next: InventoryResponse): void => {
     setInventory(next);
     setPreferences((current) => {
-      if (current.collection.kind !== 'category') {
-        return current;
-      }
-      const categoryId = current.collection.categoryId;
-      if (next.categories.some(({ id }) => id === categoryId)) return current;
-      return { ...current, collection: { kind: 'all' } };
+      const tagIds = new Set(next.tags.map(({ id }) => id));
+      const selectedTagIds = current.selectedTagIds.filter((id) =>
+        tagIds.has(id),
+      );
+      return selectedTagIds.length === current.selectedTagIds.length
+        ? current
+        : { ...current, selectedTagIds };
     });
   }, []);
 
@@ -151,7 +153,7 @@ export const App = ({ api }: AppProps) => {
     activeScan.current = null;
     activeFavorite.current = null;
     activeSave.current = null;
-    activeCategoryMutation.current = null;
+    activeTagMutation.current = null;
     setScanning(false);
     setScanError('');
     setScanMessage('');
@@ -160,9 +162,9 @@ export const App = ({ api }: AppProps) => {
     setDetailError(null);
     setFavoritePendingId(null);
     setSavePendingId(null);
-    setCategoryDialogOpen(false);
-    setCategoryBusy(false);
-    setCategoryError('');
+    setTagDialogOpen(false);
+    setTagBusy(false);
+    setTagError('');
     setScanNoticesOpen(false);
     setLoadState('loading');
     void managerApi.getInventory().then(
@@ -186,44 +188,51 @@ export const App = ({ api }: AppProps) => {
     savePreferences(window.localStorage, preferences);
   }, [preferences]);
 
-  const categoryNames = useMemo(
-    () =>
-      Object.fromEntries(
-        (inventory?.categories ?? []).map(({ id, name }) => [id, name]),
-      ),
-    [inventory],
-  );
+  const tagNames = useMemo(() => {
+    const names = Object.create(null) as Record<string, string>;
+    for (const { id, name } of inventory?.tags ?? []) names[id] = name;
+    return names;
+  }, [inventory]);
   const visibleSkills = useMemo(
     () =>
       filterSkills(inventory?.skills ?? [], {
         query,
-        sources: preferences.sources,
+        source: preferences.source,
         health: preferences.health,
-        collection: preferences.collection,
-        categoryNames,
+        scope: preferences.scope,
+        selectedTagIds: preferences.selectedTagIds,
+        tagNames,
       }),
-    [categoryNames, inventory, preferences, query],
+    [inventory, preferences, query, tagNames],
   );
   const selectedSkill =
     inventory?.skills.find(({ id }) => id === selectedSkillId) ?? null;
   const skillMutationPending =
     favoritePendingId !== null || savePendingId !== null;
-  const rescanBlockedReason = categoryBusy
-    ? '请等待分类修改完成后再扫描'
+  const rescanBlockedReason = tagBusy
+    ? '请等待标签修改完成后再扫描'
     : skillMutationPending
       ? '请等待当前技能修改完成后再扫描'
       : detailDirty
         ? '请先保存或取消当前修改后再扫描'
-        : categoryDialogOpen
-          ? '请完成或关闭分类管理后再扫描'
+        : tagDialogOpen
+          ? '请完成或关闭标签管理后再扫描'
           : '';
 
   const patchSkill = useCallback(
     (skillId: string, patch: UpdateSkillStateRequest): void => {
       setInventory((current) => {
         if (current === null) return current;
-        const update = (skill: (typeof current.skills)[number]) =>
-          skill.id === skillId ? { ...skill, ...patch } : skill;
+        const update = (skill: (typeof current.skills)[number]) => {
+          if (skill.id !== skillId) return skill;
+          return {
+            ...skill,
+            ...patch,
+            ...(patch.tagIds === undefined
+              ? {}
+              : { tagIds: [...patch.tagIds] }),
+          };
+        };
         return {
           ...current,
           skills: current.skills.map(update),
@@ -275,8 +284,8 @@ export const App = ({ api }: AppProps) => {
       selectedSkill === null ||
       activeFavorite.current !== null ||
       scanning ||
-      categoryDialogOpen ||
-      activeCategoryMutation.current !== null
+      tagDialogOpen ||
+      activeTagMutation.current !== null
     ) {
       return;
     }
@@ -331,13 +340,13 @@ export const App = ({ api }: AppProps) => {
       selectedSkill === null ||
       activeSave.current !== null ||
       scanning ||
-      categoryDialogOpen ||
-      activeCategoryMutation.current !== null
+      tagDialogOpen ||
+      activeTagMutation.current !== null
     ) {
       return false;
     }
     const generation = apiGeneration.current;
-    const initialCategoryRevision = categoryRevision.current;
+    const initialTagRevision = tagRevision.current;
     const mutationId = nextMutationId.current + 1;
     nextMutationId.current = mutationId;
     activeSave.current = mutationId;
@@ -349,12 +358,12 @@ export const App = ({ api }: AppProps) => {
       if (
         apiGeneration.current !== generation ||
         activeSave.current !== mutationId ||
-        categoryRevision.current !== initialCategoryRevision
+        tagRevision.current !== initialTagRevision
       ) {
         return false;
       }
       patchSkill(skillId, {
-        categoryId: result.skill.categoryId,
+        tagIds: [...result.skill.tagIds],
         note: result.skill.note,
       });
       return true;
@@ -362,7 +371,7 @@ export const App = ({ api }: AppProps) => {
       if (
         apiGeneration.current === generation &&
         activeSave.current === mutationId &&
-        categoryRevision.current === initialCategoryRevision
+        tagRevision.current === initialTagRevision
       ) {
         setDetailError({
           skillId,
@@ -383,34 +392,34 @@ export const App = ({ api }: AppProps) => {
     }
   };
 
-  const runCategoryMutation = async <T,>(
+  const runTagMutation = async <T,>(
     request: () => Promise<T>,
     apply: (result: T) => void,
   ): Promise<boolean> => {
-    if (activeCategoryMutation.current !== null || scanning) return false;
+    if (activeTagMutation.current !== null || scanning) return false;
     const generation = apiGeneration.current;
     const mutationId = nextMutationId.current + 1;
     nextMutationId.current = mutationId;
-    activeCategoryMutation.current = mutationId;
-    setCategoryBusy(true);
-    setCategoryError('');
+    activeTagMutation.current = mutationId;
+    setTagBusy(true);
+    setTagError('');
     try {
       const result = await request();
       if (
         apiGeneration.current !== generation ||
-        activeCategoryMutation.current !== mutationId
+        activeTagMutation.current !== mutationId
       ) {
         return false;
       }
-      categoryRevision.current += 1;
+      tagRevision.current += 1;
       apply(result);
       return true;
     } catch (error) {
       if (
         apiGeneration.current === generation &&
-        activeCategoryMutation.current === mutationId
+        activeTagMutation.current === mutationId
       ) {
-        setCategoryError(
+        setTagError(
           error instanceof ApiError ? error.message : '操作失败，请稍后重试。',
         );
       }
@@ -418,91 +427,95 @@ export const App = ({ api }: AppProps) => {
     } finally {
       if (
         apiGeneration.current === generation &&
-        activeCategoryMutation.current === mutationId
+        activeTagMutation.current === mutationId
       ) {
-        activeCategoryMutation.current = null;
-        setCategoryBusy(false);
+        activeTagMutation.current = null;
+        setTagBusy(false);
       }
     }
   };
 
-  const createCategory = (name: string): Promise<boolean> =>
-    runCategoryMutation(
-      () => managerApi.createCategory(name),
-      ({ category }) =>
+  const createTag = (name: string): Promise<boolean> =>
+    runTagMutation(
+      () => managerApi.createTag(name),
+      ({ tag }) =>
         setInventory((current) =>
           current === null
             ? current
-            : { ...current, categories: [...current.categories, category] },
+            : { ...current, tags: [...current.tags, tag] },
         ),
     );
 
-  const renameCategory = (id: string, name: string): Promise<boolean> =>
-    runCategoryMutation(
-      () => managerApi.renameCategory(id, name),
-      ({ category }) =>
+  const renameTag = (id: string, name: string): Promise<boolean> =>
+    runTagMutation(
+      () => managerApi.renameTag(id, name),
+      ({ tag }) =>
         setInventory((current) =>
           current === null
             ? current
             : {
                 ...current,
-                categories: current.categories.map((item) =>
-                  item.id === id ? category : item,
+                tags: current.tags.map((item) =>
+                  item.id === id ? tag : item,
                 ),
               },
         ),
     );
 
-  const reorderCategories = (
-    orderedCategoryIds: string[],
+  const reorderTags = (
+    orderedTagIds: string[],
   ): Promise<boolean> =>
-    runCategoryMutation(
-      () => managerApi.reorderCategories(orderedCategoryIds),
-      ({ categories }) =>
+    runTagMutation(
+      () => managerApi.reorderTags(orderedTagIds),
+      ({ tags }) =>
         setInventory((current) =>
-          current === null ? current : { ...current, categories },
+          current === null ? current : { ...current, tags },
         ),
     );
 
-  const deleteCategory = (id: string): Promise<boolean> =>
-    runCategoryMutation(
-      () => managerApi.deleteCategory(id, { confirm: true }),
+  const deleteTag = (id: string): Promise<boolean> =>
+    runTagMutation(
+      () => managerApi.deleteTag(id, { confirm: true }),
       ({ updatedSkillIds }) => {
         const updated = new Set(updatedSkillIds);
         setInventory((current) => {
           if (current === null) return current;
-          const moveToUncategorized = (
+          const removeTag = (
             skill: (typeof current.skills)[number],
-          ) => (updated.has(skill.id) ? { ...skill, categoryId: null } : skill);
+          ) =>
+            updated.has(skill.id)
+              ? {
+                  ...skill,
+                  tagIds: skill.tagIds.filter((tagId) => tagId !== id),
+                }
+              : skill;
           return {
             ...current,
-            categories: current.categories.filter(
-              (category) => category.id !== id,
-            ),
-            skills: current.skills.map(moveToUncategorized),
+            tags: current.tags.filter((tag) => tag.id !== id),
+            skills: current.skills.map(removeTag),
             scan: {
               ...current.scan,
-              skills: current.scan.skills.map(moveToUncategorized),
+              skills: current.scan.skills.map(removeTag),
             },
           };
         });
-        setPreferences((current) =>
-          current.collection.kind === 'category' &&
-          current.collection.categoryId === id
-            ? { ...current, collection: { kind: 'all' } }
-            : current,
-        );
+        setPreferences((current) => ({
+          ...current,
+          selectedTagIds: current.selectedTagIds.filter(
+            (tagId) => tagId !== id,
+          ),
+        }));
       },
     );
 
-  const closeCategoryDialog = (): void => {
-    if (categoryBusy) return;
-    setCategoryDialogOpen(false);
-    setCategoryError('');
-    window.setTimeout(() => categoryOpener.current?.focus(), 0);
+  const closeTagDialog = (): void => {
+    if (tagBusy) return;
+    setTagDialogOpen(false);
+    setTagError('');
+    window.setTimeout(() => tagOpener.current?.focus(), 0);
   };
 
-  const openCategoryDialog = (): void => {
+  const openTagDialog = (): void => {
     if (scanning) {
       if (selectedSkillId !== null) {
         setDetailError({
@@ -533,28 +546,19 @@ export const App = ({ api }: AppProps) => {
       }
       return;
     }
-    setCategoryError('');
+    setTagError('');
     setDetailError(null);
-    setCategoryDialogOpen(true);
+    setTagDialogOpen(true);
   };
 
   useEffect(() => {
-    if (selectedSkillId === null || categoryDialogOpen) return;
+    if (selectedSkillId === null || tagDialogOpen) return;
     const onKeyDown = (event: KeyboardEvent): void => {
       if (event.key === 'Escape') closeDetail();
     };
     document.addEventListener('keydown', onKeyDown);
     return () => document.removeEventListener('keydown', onKeyDown);
   });
-
-  const toggleSource = (source: (typeof preferences.sources)[number]): void => {
-    setPreferences((current) => ({
-      ...current,
-      sources: current.sources.includes(source)
-        ? current.sources.filter((item) => item !== source)
-        : [...current.sources, source],
-    }));
-  };
 
   const toggleHealth = (health: (typeof preferences.health)[number]): void => {
     setPreferences((current) => ({
@@ -635,22 +639,18 @@ export const App = ({ api }: AppProps) => {
   }
 
   if (inventory === null) return null;
-  const counts = deriveFacetCounts(inventory.skills, inventory.categories, {
+  const counts = deriveFacetCounts(inventory.skills, inventory.tags, {
     query,
-    sources: preferences.sources,
+    source: preferences.source,
     health: preferences.health,
-    collection: preferences.collection,
-    categoryNames,
+    scope: preferences.scope,
+    selectedTagIds: preferences.selectedTagIds,
+    tagNames,
   });
-  const categorySkillCounts: Record<string, number> = Object.fromEntries(
-    inventory.categories.map(({ id }) => [id, 0]),
-  );
-  for (const skill of inventory.skills) {
-    if (skill.categoryId !== null) {
-      categorySkillCounts[skill.categoryId] =
-        (categorySkillCounts[skill.categoryId] ?? 0) + 1;
-    }
-  }
+  const tagSkillCounts = deriveInventoryCounts(
+    inventory.skills,
+    inventory.tags,
+  ).tags;
   const scanNotices = summarizeScanNotices(inventory.scan);
 
   return (
@@ -659,14 +659,15 @@ export const App = ({ api }: AppProps) => {
         <div className="header-primary">
           <h1>技能管理器</h1>
           <button
-            ref={categoryOpener}
-            className="manage-categories-button"
+            ref={tagOpener}
+            className="manage-tags-button"
             type="button"
+            aria-label="管理标签"
             disabled={scanning}
-            onClick={openCategoryDialog}
+            onClick={openTagDialog}
           >
-            <FolderCog aria-hidden="true" size={16} />
-            管理分类
+            <Tags aria-hidden="true" size={16} />
+            管理标签
           </button>
         </div>
         <p className="scan-summary">
@@ -676,14 +677,31 @@ export const App = ({ api }: AppProps) => {
       </header>
       <div className={`app-shell${selectedSkill === null ? '' : ' has-detail'}`}>
         <Sidebar
-          categories={inventory.categories}
+          tags={inventory.tags}
           counts={counts}
-          collection={preferences.collection}
-          onCollectionChange={(collection) =>
-            setPreferences((current) => ({ ...current, collection }))
+          scope={preferences.scope}
+          onScopeChange={(scope) =>
+            setPreferences((current) => ({ ...current, scope }))
           }
-          sources={preferences.sources}
-          onSourceToggle={toggleSource}
+          selectedTagIds={preferences.selectedTagIds}
+          onTagPrimary={(tagId) =>
+            setPreferences((current) => ({
+              ...current,
+              selectedTagIds:
+                current.selectedTagIds.length === 1 &&
+                current.selectedTagIds[0] === tagId
+                  ? []
+                  : [tagId],
+            }))
+          }
+          onTagToggle={(tagId) =>
+            setPreferences((current) => ({
+              ...current,
+              selectedTagIds: current.selectedTagIds.includes(tagId)
+                ? current.selectedTagIds.filter((id) => id !== tagId)
+                : [...current.selectedTagIds, tagId],
+            }))
+          }
           health={preferences.health}
           onHealthToggle={toggleHealth}
         />
@@ -695,9 +713,9 @@ export const App = ({ api }: AppProps) => {
             onViewChange={(view) =>
               setPreferences((current) => ({ ...current, view }))
             }
-            sources={preferences.sources}
-            onSourcesChange={(sources) =>
-              setPreferences((current) => ({ ...current, sources }))
+            source={preferences.source}
+            onSourceChange={(source) =>
+              setPreferences((current) => ({ ...current, source }))
             }
             health={preferences.health}
             onHealthChange={(health) =>
@@ -757,12 +775,14 @@ export const App = ({ api }: AppProps) => {
           ) : preferences.view === 'grid' ? (
             <SkillGrid
               skills={visibleSkills}
+              tags={inventory.tags}
               selectedSkillId={selectedSkillId}
               onSelect={selectSkill}
             />
           ) : (
             <SkillList
               skills={visibleSkills}
+              tags={inventory.tags}
               selectedSkillId={selectedSkillId}
               onSelect={selectSkill}
             />
@@ -778,10 +798,10 @@ export const App = ({ api }: AppProps) => {
             />
             <DetailPanel
               skill={selectedSkill}
-              categories={inventory.categories}
+              tags={inventory.tags}
               favoritePending={favoritePendingId === selectedSkill.id}
               savePending={savePendingId === selectedSkill.id}
-              writeBlocked={scanning}
+              writeBlocked={scanning || tagDialogOpen || tagBusy}
               modal={narrowDetail}
               error={
                 detailError?.skillId === selectedSkill.id
@@ -796,17 +816,17 @@ export const App = ({ api }: AppProps) => {
           </>
         )}
       </div>
-      {categoryDialogOpen && (
-        <CategoryDialog
-          categories={inventory.categories}
-          skillCounts={categorySkillCounts}
-          busy={categoryBusy}
-          error={categoryError}
-          onClose={closeCategoryDialog}
-          onCreate={createCategory}
-          onRename={renameCategory}
-          onReorder={reorderCategories}
-          onDelete={deleteCategory}
+      {tagDialogOpen && (
+        <TagDialog
+          tags={inventory.tags}
+          skillCounts={tagSkillCounts}
+          busy={tagBusy}
+          error={tagError}
+          onClose={closeTagDialog}
+          onCreate={createTag}
+          onRename={renameTag}
+          onReorder={reorderTags}
+          onDelete={deleteTag}
         />
       )}
     </main>
