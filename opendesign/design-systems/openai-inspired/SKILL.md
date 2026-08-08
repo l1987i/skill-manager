@@ -10,7 +10,7 @@ Use this system for the compact desktop Skill Manager workspace. Preserve the pr
 ## Foundations
 
 - Build on an 8px baseline. Use the 4px token only for fine internal alignment and the 12px token only where the compact rhythm needs an intermediate step.
-- Use 5px radii for controls and compact items, and 8px radii for elevated surfaces. Do not introduce larger decorative radii.
+- Use 5px radii for compact rows, chips, and icon controls, and 8px radii for text inputs, native selects, cards, dialogs, and elevated surfaces. Do not introduce larger decorative radii.
 - Keep controls at stable 28px or 32px heights. Reserve fixed tracks, widths, and minimum sizes so labels, loading states, hover states, and icons do not shift surrounding geometry.
 - Keep surfaces near-monochrome: white primary surfaces, light gray workspace areas, restrained fills, and subtle borders.
 - Use teal only for primary actions, selected states, and visible keyboard focus. Do not use teal as ambient decoration.
