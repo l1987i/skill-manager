@@ -382,7 +382,7 @@ describe('inventory preferences', () => {
     });
   });
 
-  it('deduplicates v2 array preferences', () => {
+  it('deduplicates v2 arrays and clears multiple selected tags in chips mode', () => {
     const raw = JSON.stringify({
       version: 2,
       view: 'grid',
@@ -400,7 +400,7 @@ describe('inventory preferences', () => {
       source: null,
       health: ['warning', 'healthy'],
       scope: 'all',
-      selectedTagIds: ['a', 'b'],
+      selectedTagIds: [],
     });
   });
 

@@ -107,55 +107,61 @@ export const Sidebar = ({
           </div>
         </div>
         <div className="tag-scroll-region">
-          {tags.map((tag) => {
-            const count = counts.tags[tag.id] ?? 0;
-            const isSelected = selectedTagIds.includes(tag.id);
-            if (tagDisplay === 'chips') {
+          {tagDisplay === 'chips' ? (
+            <div className="tag-chip-list">
+              {tags.map((tag) => {
+                const count = counts.tags[tag.id] ?? 0;
+                const isSelected = selectedTagIds.includes(tag.id);
+                return (
+                  <button
+                    className="tag-filter-chip"
+                    key={tag.id}
+                    type="button"
+                    aria-label={`${tag.name}，${count} 项`}
+                    aria-pressed={isSelected}
+                    onClick={() => onTagPrimary(tag.id)}
+                  >
+                    <span title={tag.name}>{tag.name}</span>
+                    <span aria-hidden="true">{count}</span>
+                  </button>
+                );
+              })}
+            </div>
+          ) : (
+            tags.map((tag) => {
+              const count = counts.tags[tag.id] ?? 0;
+              const isSelected = selectedTagIds.includes(tag.id);
               return (
-                <button
-                  className="tag-filter-chip"
-                  key={tag.id}
-                  type="button"
-                  aria-label={`${tag.name}，${count} 项`}
-                  aria-current={isSelected ? 'page' : undefined}
-                  aria-pressed={isSelected}
-                  onClick={() => onTagPrimary(tag.id)}
-                >
-                  <span title={tag.name}>{tag.name}</span>
-                  <span aria-hidden="true">{count}</span>
-                </button>
+                <div className="tag-filter-row" key={tag.id}>
+                  <button
+                    className="tag-primary-button"
+                    type="button"
+                    aria-label={`${tag.name}，${count} 项`}
+                    aria-current={
+                      isSelected && selectedTagIds.length === 1
+                        ? 'page'
+                        : undefined
+                    }
+                    aria-pressed={isSelected}
+                    onClick={() => onTagPrimary(tag.id)}
+                  >
+                    <TagIcon aria-hidden="true" size={16} />
+                    <span title={tag.name}>{tag.name}</span>
+                    <span aria-hidden="true">{count}</span>
+                  </button>
+                  <label className="tag-toggle-target">
+                    <input
+                      className="tag-toggle-checkbox"
+                      type="checkbox"
+                      checked={isSelected}
+                      aria-label={`${isSelected ? '移出' : '加入'}组合筛选 ${tag.name}`}
+                      onChange={() => onTagToggle(tag.id)}
+                    />
+                  </label>
+                </div>
               );
-            }
-            return (
-              <div className="tag-filter-row" key={tag.id}>
-                <button
-                  className="tag-primary-button"
-                  type="button"
-                  aria-label={`${tag.name}，${count} 项`}
-                  aria-current={
-                    isSelected && selectedTagIds.length === 1
-                      ? 'page'
-                      : undefined
-                  }
-                  aria-pressed={isSelected}
-                  onClick={() => onTagPrimary(tag.id)}
-                >
-                  <TagIcon aria-hidden="true" size={16} />
-                  <span title={tag.name}>{tag.name}</span>
-                  <span aria-hidden="true">{count}</span>
-                </button>
-                <label className="tag-toggle-target">
-                  <input
-                    className="tag-toggle-checkbox"
-                    type="checkbox"
-                    checked={isSelected}
-                    aria-label={`${isSelected ? '移出' : '加入'}组合筛选 ${tag.name}`}
-                    onChange={() => onTagToggle(tag.id)}
-                  />
-                </label>
-              </div>
-            );
-          })}
+            })
+          )}
         </div>
       </div>
       <div className="sidebar-section" role="group" aria-label="状态筛选">

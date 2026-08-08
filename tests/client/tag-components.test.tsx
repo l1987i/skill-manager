@@ -224,11 +224,15 @@ describe('Sidebar', () => {
     );
 
     expect(screen.queryByRole('checkbox')).not.toBeInTheDocument();
-    expect(container.querySelectorAll('.tag-filter-chip')).toHaveLength(2);
+    const scrollRegion = container.querySelector('.tag-scroll-region');
+    const chipList = scrollRegion?.querySelector('.tag-chip-list');
+    expect(chipList).toBeInTheDocument();
+    expect(chipList?.querySelectorAll('.tag-filter-chip')).toHaveLength(2);
+    expect(scrollRegion?.querySelectorAll('.tag-filter-chip')).toHaveLength(2);
     const selectedChip = screen.getByRole('button', { name: '产品，5 项' });
     const otherChip = screen.getByRole('button', { name: '原型安全，1 项' });
     expect(selectedChip).toHaveAttribute('aria-pressed', 'true');
-    expect(selectedChip).toHaveAttribute('aria-current', 'page');
+    expect(selectedChip).not.toHaveAttribute('aria-current');
     expect(otherChip).toHaveAttribute('aria-pressed', 'false');
     expect(otherChip).not.toHaveAttribute('aria-current');
 

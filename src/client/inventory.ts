@@ -244,14 +244,19 @@ const parseV2Preferences = (raw: string): InventoryPreferences => {
       return defaultPreferences();
     }
 
+    const tagDisplay = value.tagDisplay === 'chips' ? 'chips' : 'list';
+    const selectedTagIds = [...new Set(value.selectedTagIds)];
     return {
       version: 2,
       view: value.view,
-      tagDisplay: value.tagDisplay === 'chips' ? 'chips' : 'list',
+      tagDisplay,
       source: value.source,
       health: [...new Set(value.health)],
       scope: value.scope,
-      selectedTagIds: [...new Set(value.selectedTagIds)],
+      selectedTagIds:
+        tagDisplay === 'chips' && selectedTagIds.length > 1
+          ? []
+          : selectedTagIds,
     };
   } catch {
     return defaultPreferences();

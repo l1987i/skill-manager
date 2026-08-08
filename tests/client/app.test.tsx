@@ -136,6 +136,39 @@ describe('App inventory', () => {
     expect(api.getInventory).toHaveBeenCalledTimes(1);
   });
 
+  it('hydrates chips mode with multiple persisted tags as an empty selection', async () => {
+    window.localStorage.setItem(
+      PREFERENCES_KEY,
+      JSON.stringify({
+        version: 2,
+        view: 'grid',
+        tagDisplay: 'chips',
+        source: null,
+        health: [],
+        scope: 'all',
+        selectedTagIds: ['builtin:product-design', 'custom:frequent'],
+      }),
+    );
+    render(<App api={createFakeApi()} />);
+
+    expect(await screen.findByText('PM Make')).toBeInTheDocument();
+    expect(screen.getByText('Skill Review')).toBeInTheDocument();
+    expect(screen.queryByRole('checkbox')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '标签样式' })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    );
+    for (const chip of document.querySelectorAll('.tag-filter-chip')) {
+      expect(chip).toHaveAttribute('aria-pressed', 'false');
+    }
+    await waitFor(() =>
+      expect(JSON.parse(window.localStorage.getItem(PREFERENCES_KEY) ?? '{}')).toMatchObject({
+        tagDisplay: 'chips',
+        selectedTagIds: [],
+      }),
+    );
+  });
+
   it('keeps one tag across modes and makes chip selection exclusive and clearable', async () => {
     const api = createFakeApi();
     render(<App api={api} />);
