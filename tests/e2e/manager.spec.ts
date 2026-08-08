@@ -24,6 +24,72 @@ const mobileLongTag =
 const screenshot = (name: string): string =>
   path.join(E2E_SCREENSHOT_DIRECTORY, name);
 
+const screenshotAndExpectPixels = async (
+  page: Page,
+  name: string,
+): Promise<void> => {
+  const png = await page.screenshot({
+    path: screenshot(name),
+    fullPage: false,
+  });
+  expect(png.byteLength).toBeGreaterThan(1_000);
+
+  const metrics = await page.evaluate(async (base64) => {
+    const binary = atob(base64);
+    const bytes = Uint8Array.from(binary, (character) =>
+      character.charCodeAt(0),
+    );
+    const bitmap = await createImageBitmap(
+      new Blob([bytes], { type: 'image/png' }),
+    );
+    const canvas = document.createElement('canvas');
+    canvas.width = bitmap.width;
+    canvas.height = bitmap.height;
+    const context = canvas.getContext('2d', { willReadFrequently: true });
+    if (context === null) throw new Error('Canvas 2D context is unavailable');
+    context.drawImage(bitmap, 0, 0);
+    bitmap.close();
+    const pixels = context.getImageData(
+      0,
+      0,
+      canvas.width,
+      canvas.height,
+    ).data;
+    const colorBuckets = new Set<number>();
+    let sampled = 0;
+    let opaque = 0;
+    let minimumLuminance = 255;
+    let maximumLuminance = 0;
+    const pixelStride = Math.max(1, Math.floor((canvas.width * canvas.height) / 250_000));
+    for (let offset = 0; offset < pixels.length; offset += 4 * pixelStride) {
+      const red = pixels[offset]!;
+      const green = pixels[offset + 1]!;
+      const blue = pixels[offset + 2]!;
+      const alpha = pixels[offset + 3]!;
+      sampled += 1;
+      if (alpha < 240) continue;
+      opaque += 1;
+      colorBuckets.add((red >> 4) << 8 | (green >> 4) << 4 | (blue >> 4));
+      const luminance = Math.round(0.2126 * red + 0.7152 * green + 0.0722 * blue);
+      minimumLuminance = Math.min(minimumLuminance, luminance);
+      maximumLuminance = Math.max(maximumLuminance, luminance);
+    }
+    return {
+      colorBuckets: colorBuckets.size,
+      height: canvas.height,
+      luminanceRange: maximumLuminance - minimumLuminance,
+      opaqueRatio: opaque / sampled,
+      width: canvas.width,
+    };
+  }, png.toString('base64'));
+
+  expect(metrics.width).toBe(page.viewportSize()!.width);
+  expect(metrics.height).toBe(page.viewportSize()!.height);
+  expect(metrics.opaqueRatio).toBeGreaterThan(0.98);
+  expect(metrics.colorBuckets).toBeGreaterThan(16);
+  expect(metrics.luminanceRange).toBeGreaterThan(64);
+};
+
 const expectNonblankLayout = async (page: Page): Promise<void> => {
   const state = await page.evaluate(() => ({
     bodyText: document.body.innerText.trim().length,
@@ -256,10 +322,10 @@ test.describe.serial('Skill Manager real browser workflow', () => {
       height: 900,
     });
     await expectStableTagRegionHeight(sharedCard);
-    await page.screenshot({
-      path: screenshot('skill-manager-desktop-1440x900-grid.png'),
-      fullPage: false,
-    });
+    await screenshotAndExpectPixels(
+      page,
+      'skill-manager-desktop-1440x900-grid.png',
+    );
 
     const sourceFilter = page.getByRole('combobox', {
       name: '工具栏来源筛选',
@@ -292,23 +358,28 @@ test.describe.serial('Skill Manager real browser workflow', () => {
     }
     await search.fill('');
 
-    const userResearch = page.getByRole('button', { name: /用户研究，1 项/ });
+    const userResearch = page.locator('.tag-primary-button').filter({
+      has: page.getByText('用户研究', { exact: true }),
+    });
     await userResearch.click();
     await expect(userResearch).toHaveAttribute('aria-current', 'page');
     await expect(userResearch).toHaveAttribute('aria-pressed', 'true');
     await expect(resultButtons(page)).toHaveCount(1);
-    await userResearch.click();
-    await expect(userResearch).not.toHaveAttribute('aria-current', 'page');
-    await expect(resultButtons(page)).toHaveCount(4);
 
     const automationCount = inventory.skills.filter((skill) =>
       skill.tagIds.includes('builtin:automation'),
     ).length;
     expect(automationCount).toBeGreaterThan(1);
-    const automation = page.getByRole('button', {
-      name: `自动化，${automationCount} 项`,
+    const automation = page.locator('.tag-primary-button').filter({
+      has: page.getByText('自动化', { exact: true }),
     });
     await automation.click();
+    await expect(userResearch).not.toHaveAttribute('aria-current', 'page');
+    await expect(userResearch).toHaveAttribute('aria-pressed', 'false');
+    await expect(automation).toHaveAttribute('aria-current', 'page');
+    await expect(automation).toHaveAttribute('aria-pressed', 'true');
+    await expect(resultButtons(page)).toHaveCount(automationCount);
+    await expect(page.getByRole('button', { name: sharedTitle })).toHaveCount(0);
     const projectToggle = page.getByRole('checkbox', {
       name: '加入组合筛选 项目协作',
     });
@@ -354,9 +425,11 @@ test.describe.serial('Skill Manager real browser workflow', () => {
     await expectNoOverlap(page.getByRole('region', { name: '技能清单' }), detail);
 
     await detail.getByRole('button', { name: `收藏 ${sharedTitle}` }).click();
-    await expect(
-      detail.getByRole('button', { name: `取消收藏 ${sharedTitle}` }),
-    ).toHaveAttribute('aria-pressed', 'true');
+    const persistedFavorite = detail.getByRole('button', {
+      name: `取消收藏 ${sharedTitle}`,
+    });
+    await expect(persistedFavorite).toHaveAttribute('aria-pressed', 'true');
+    await expect(persistedFavorite).toBeEnabled();
 
     const tagOpener = page.getByRole('button', { name: '管理标签' });
     await tagOpener.click();
@@ -425,10 +498,10 @@ test.describe.serial('Skill Manager real browser workflow', () => {
     await detail.evaluate((element) => {
       element.scrollTop = 0;
     });
-    await page.screenshot({
-      path: screenshot('skill-manager-desktop-1440x900-list-detail.png'),
-      fullPage: false,
-    });
+    await screenshotAndExpectPixels(
+      page,
+      'skill-manager-desktop-1440x900-list-detail.png',
+    );
 
     await page.reload();
     const search = page.getByRole('searchbox', { name: '搜索技能' });
@@ -556,12 +629,10 @@ test.describe.serial('Skill Manager real browser workflow', () => {
       await expectSkillFieldsDoNotOverlap(row, viewport);
       await expectVisibleBox(detail);
       await expectMajorContainers(page);
-      if (viewport.width === 820) {
-        await page.screenshot({
-          path: screenshot('skill-manager-narrow-820x900-detail.png'),
-          fullPage: false,
-        });
-      }
+      await screenshotAndExpectPixels(
+        page,
+        `skill-manager-responsive-${viewport.width}x${viewport.height}-detail.png`,
+      );
       await detail.getByRole('button', { name: '关闭详情' }).click();
     }
   });
@@ -586,10 +657,10 @@ test.describe.serial('Skill Manager real browser workflow', () => {
       element.scrollIntoView({ block: 'center' }),
     );
     await expectNonblankLayout(page);
-    await page.screenshot({
-      path: screenshot('skill-manager-mobile-390x844-tags.png'),
-      fullPage: false,
-    });
+    await screenshotAndExpectPixels(
+      page,
+      'skill-manager-mobile-390x844-tags.png',
+    );
 
     await tagDialog.getByRole('button', { name: `删除 ${mobileLongTag}` }).click();
     await expect(
@@ -621,9 +692,9 @@ test.describe.serial('Skill Manager real browser workflow', () => {
       detail.getByRole('group', { name: '选择标签' }).getByRole('checkbox'),
     ).toHaveCount(30);
     await expectNonblankLayout(page);
-    await page.screenshot({
-      path: screenshot('skill-manager-mobile-390x844-detail.png'),
-      fullPage: false,
-    });
+    await screenshotAndExpectPixels(
+      page,
+      'skill-manager-mobile-390x844-detail.png',
+    );
   });
 });
