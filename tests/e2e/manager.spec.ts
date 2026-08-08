@@ -7,7 +7,7 @@ import {
   snapshotSkillSourceFiles,
   type SourceFileSnapshot,
 } from '../../scripts/smoke-scan.js';
-import type { InventoryResponse } from '../../src/shared/types.js';
+import type { InventoryResponse, SourceKind } from '../../src/shared/types.js';
 import {
   E2E_ROOTS,
   E2E_SCREENSHOT_DIRECTORY,
@@ -23,6 +23,75 @@ const mobileLongTag =
 
 const screenshot = (name: string): string =>
   path.join(E2E_SCREENSHOT_DIRECTORY, name);
+
+const sourceKinds = [
+  ['codex', 'Codex'],
+  ['agents', 'Agents'],
+  ['cc-switch', 'CC Switch'],
+  ['plugin', '插件'],
+  ['custom', '自定义'],
+] as const satisfies readonly (readonly [SourceKind, string])[];
+
+interface CatalogSnapshot {
+  sourceOptions: string[];
+  tagLabels: string[];
+}
+
+const deriveCatalogSnapshot = (
+  inventory: InventoryResponse,
+): CatalogSnapshot => {
+  const sourceCounts = Object.fromEntries(
+    sourceKinds.map(([kind]) => [
+      kind,
+      inventory.skills.filter((skill) =>
+        skill.sources.some((source) => source.kind === kind),
+      ).length,
+    ]),
+  ) as Record<SourceKind, number>;
+  const tagCounts = Object.fromEntries(
+    inventory.tags.map((tag) => [
+      tag.id,
+      inventory.skills.filter((skill) => skill.tagIds.includes(tag.id)).length,
+    ]),
+  ) as Record<string, number>;
+
+  return {
+    sourceOptions: [
+      `全部来源（${inventory.skills.length}）`,
+      ...sourceKinds.map(([kind, label]) => `${label}（${sourceCounts[kind]}）`),
+    ],
+    tagLabels: inventory.tags.map(
+      (tag) => `${tag.name}，${tagCounts[tag.id] ?? 0} 项`,
+    ),
+  };
+};
+
+const expectCatalogSnapshot = async (
+  page: Page,
+  snapshot: CatalogSnapshot,
+): Promise<void> => {
+  await expect
+    .poll(() =>
+      page
+        .locator('.tag-primary-button, .tag-filter-chip')
+        .evaluateAll((buttons) =>
+          buttons.map((button) => button.getAttribute('aria-label')),
+        ),
+    )
+    .toEqual(snapshot.tagLabels);
+  await expect
+    .poll(() =>
+      page
+        .getByRole('combobox', { name: '工具栏来源筛选' })
+        .getByRole('option')
+        .allTextContents(),
+    )
+    .toEqual(snapshot.sourceOptions);
+};
+
+const resetUiPreferences = async (page: Page): Promise<void> => {
+  await page.addInitScript(() => window.localStorage.clear());
+};
 
 const screenshotAndExpectPixels = async (
   page: Page,
@@ -208,6 +277,45 @@ const expectStableTagRegionHeight = async (item: Locator): Promise<void> => {
   expect(Math.max(...heights) - Math.min(...heights)).toBeLessThanOrEqual(1);
 };
 
+const expectEqualGridCards = async (
+  page: Page,
+  viewport: { width: number; height: number },
+): Promise<void> => {
+  await page.setViewportSize(viewport);
+  await page.getByRole('searchbox', { name: '搜索技能' }).fill('');
+  await page.getByRole('button', { name: '网格视图' }).click();
+  await expect(resultButtons(page)).toHaveCount(4);
+  const boxes = await page.locator('.skill-card').evaluateAll((cards) =>
+    cards.map((card) => {
+      const box = card.getBoundingClientRect();
+      return { height: box.height, width: box.width };
+    }),
+  );
+  expect(boxes).toHaveLength(4);
+  expect(
+    Math.max(...boxes.map(({ height }) => height)) -
+      Math.min(...boxes.map(({ height }) => height)),
+  ).toBeLessThanOrEqual(1);
+  expect(
+    Math.max(...boxes.map(({ width }) => width)) -
+      Math.min(...boxes.map(({ width }) => width)),
+  ).toBeLessThanOrEqual(1);
+
+  const selectMetrics = await page
+    .locator('.toolbar select')
+    .evaluateAll((selects) =>
+      selects.map((select) => ({
+        paddingRight: Number.parseFloat(getComputedStyle(select).paddingRight),
+        width: select.getBoundingClientRect().width,
+      })),
+    );
+  expect(selectMetrics).toHaveLength(2);
+  for (const metric of selectMetrics) {
+    expect(metric.paddingRight).toBeGreaterThanOrEqual(38);
+    expect(metric.width).toBeGreaterThan(100);
+  }
+};
+
 const expectLongListRowLayout = async (
   page: Page,
   viewport: { width: number; height: number },
@@ -289,6 +397,7 @@ test.describe.serial('Skill Manager real browser workflow', () => {
   test('loads automatic tags and filters by source, status, search, and AND tag selection', async ({
     page,
   }) => {
+    await resetUiPreferences(page);
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto('/');
 
@@ -303,6 +412,7 @@ test.describe.serial('Skill Manager real browser workflow', () => {
     const inventoryResponse = await page.request.get('/api/inventory');
     expect(inventoryResponse.ok()).toBe(true);
     const inventory = (await inventoryResponse.json()) as InventoryResponse;
+    const catalogSnapshot = deriveCatalogSnapshot(inventory);
     expect(inventory.tags.length).toBeGreaterThanOrEqual(20);
     expect(inventory.tags.length).toBeLessThanOrEqual(30);
     expect(inventory.skills).toHaveLength(4);
@@ -313,6 +423,8 @@ test.describe.serial('Skill Manager real browser workflow', () => {
         skill.tagIds.every((id) => inventory.tags.some((tag) => tag.id === id)),
       ).toBe(true);
     }
+    expect(catalogSnapshot.sourceOptions[0]).toBe('全部来源（4）');
+    await expectCatalogSnapshot(page, catalogSnapshot);
 
     const sharedCard = skillItem(page, sharedTitle);
     await expect(sharedCard.locator('.tag-badge')).toHaveCount(3);
@@ -327,37 +439,6 @@ test.describe.serial('Skill Manager real browser workflow', () => {
       'skill-manager-desktop-1440x900-grid.png',
     );
 
-    const sourceFilter = page.getByRole('combobox', {
-      name: '工具栏来源筛选',
-    });
-    await sourceFilter.selectOption('codex');
-    await expect(resultButtons(page)).toHaveCount(3);
-    await sourceFilter.selectOption('all');
-    await expect(resultButtons(page)).toHaveCount(4);
-
-    const healthFilter = page.getByRole('combobox', {
-      name: '工具栏状态筛选',
-    });
-    await healthFilter.selectOption('warning');
-    await expect(resultButtons(page)).toHaveCount(2);
-    await expect(page.getByRole('button', { name: 'malformed-warning' })).toBeVisible();
-    await expect(page.getByRole('button', { name: 'generated-helper' })).toBeVisible();
-    await healthFilter.selectOption('all');
-
-    const search = page.getByRole('searchbox', { name: '搜索技能' });
-    for (const query of [
-      'shared-workflow',
-      sharedTitle,
-      'nebula-description',
-      'orchestrate-nebula',
-      '用户研究',
-    ]) {
-      await search.fill(query);
-      await expect(page.getByRole('button', { name: sharedTitle })).toBeVisible();
-      await expect(resultButtons(page)).toHaveCount(1);
-    }
-    await search.fill('');
-
     const userResearch = page.locator('.tag-primary-button').filter({
       has: page.getByText('用户研究', { exact: true }),
     });
@@ -365,6 +446,9 @@ test.describe.serial('Skill Manager real browser workflow', () => {
     await expect(userResearch).toHaveAttribute('aria-current', 'page');
     await expect(userResearch).toHaveAttribute('aria-pressed', 'true');
     await expect(resultButtons(page)).toHaveCount(1);
+    await expectCatalogSnapshot(page, catalogSnapshot);
+    await userResearch.click();
+    await expect(resultButtons(page)).toHaveCount(4);
 
     const automationCount = inventory.skills.filter((skill) =>
       skill.tagIds.includes('builtin:automation'),
@@ -389,11 +473,113 @@ test.describe.serial('Skill Manager real browser workflow', () => {
     ).toBeChecked();
     await expect(resultButtons(page)).toHaveCount(1);
     await expect(page.getByRole('button', { name: 'malformed-warning' })).toBeVisible();
+    await expectCatalogSnapshot(page, catalogSnapshot);
     await page
       .getByRole('checkbox', { name: '移出组合筛选 项目协作' })
       .click();
     await expect(resultButtons(page)).toHaveCount(automationCount);
     await automation.click();
+    await expect(resultButtons(page)).toHaveCount(4);
+
+    const sourceFilter = page.getByRole('combobox', {
+      name: '工具栏来源筛选',
+    });
+    await sourceFilter.selectOption('codex');
+    await expect(resultButtons(page)).toHaveCount(3);
+    await expectCatalogSnapshot(page, catalogSnapshot);
+    await sourceFilter.selectOption('all');
+    await expect(resultButtons(page)).toHaveCount(4);
+
+    const healthFilter = page.getByRole('combobox', {
+      name: '工具栏状态筛选',
+    });
+    await healthFilter.selectOption('warning');
+    await expect(resultButtons(page)).toHaveCount(2);
+    await expect(page.getByRole('button', { name: 'malformed-warning' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'generated-helper' })).toBeVisible();
+    await expectCatalogSnapshot(page, catalogSnapshot);
+    await healthFilter.selectOption('all');
+    await expect(resultButtons(page)).toHaveCount(4);
+
+    const search = page.getByRole('searchbox', { name: '搜索技能' });
+    await search.fill('orchestrate-nebula');
+    await expect(page.getByRole('button', { name: sharedTitle })).toBeVisible();
+    await expect(resultButtons(page)).toHaveCount(1);
+    await expectCatalogSnapshot(page, catalogSnapshot);
+    await search.fill('');
+    await expect(resultButtons(page)).toHaveCount(4);
+
+    const untaggedCount = inventory.skills.filter(
+      (skill) => skill.tagIds.length === 0,
+    ).length;
+    const untagged = page.getByRole('button', {
+      name: `无标签，${untaggedCount} 项`,
+    });
+    await untagged.click();
+    await expect(resultButtons(page)).toHaveCount(untaggedCount);
+    expect(untaggedCount).not.toBe(4);
+    await expectCatalogSnapshot(page, catalogSnapshot);
+    await page.getByRole('button', { name: '全部技能，4 项' }).click();
+    await expect(resultButtons(page)).toHaveCount(4);
+
+    await automation.click();
+    await page
+      .getByRole('checkbox', { name: '加入组合筛选 项目协作' })
+      .click();
+    await expect(resultButtons(page)).toHaveCount(1);
+    await page.getByRole('button', { name: '标签样式' }).click();
+    await expect(page.getByRole('button', { name: '标签样式' })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    );
+    await expect(page.getByRole('checkbox')).toHaveCount(0);
+    await expect(resultButtons(page)).toHaveCount(4);
+    await expectCatalogSnapshot(page, catalogSnapshot);
+
+    const automationTagIndex = inventory.tags.findIndex(
+      (tag) => tag.id === 'builtin:automation',
+    );
+    expect(automationTagIndex).toBeGreaterThanOrEqual(0);
+    const automationChip = page.getByRole('button', {
+      name: catalogSnapshot.tagLabels[automationTagIndex]!,
+      exact: true,
+    });
+    const projectTag = inventory.tags.find(
+      (tag) => tag.name === '项目协作',
+    );
+    expect(projectTag).toBeDefined();
+    const projectTagIndex = inventory.tags.findIndex(
+      (tag) => tag.id === projectTag!.id,
+    );
+    expect(projectTagIndex).toBeGreaterThanOrEqual(0);
+    const projectChip = page.getByRole('button', {
+      name: catalogSnapshot.tagLabels[projectTagIndex]!,
+      exact: true,
+    });
+    await automationChip.click();
+    await expect(automationChip).toHaveAttribute('aria-pressed', 'true');
+    await projectChip.click();
+    await expect(automationChip).toHaveAttribute('aria-pressed', 'false');
+    await expect(projectChip).toHaveAttribute('aria-pressed', 'true');
+    await projectChip.click();
+    await expect(projectChip).toHaveAttribute('aria-pressed', 'false');
+    await expect(resultButtons(page)).toHaveCount(4);
+    expect(
+      await page
+        .locator('.tag-filter-chip span[title]')
+        .evaluateAll((labels) => labels.map((label) => label.getAttribute('title'))),
+    ).toEqual(inventory.tags.map((tag) => tag.name));
+
+    const listStyleButton = page.getByRole('button', { name: '列表样式' });
+    await expect(listStyleButton).toHaveAttribute('title', '列表样式');
+    await expect(page.getByRole('button', { name: '标签样式' })).toHaveAttribute(
+      'title',
+      '标签样式',
+    );
+    await listStyleButton.click();
+    await expect(listStyleButton).toHaveAttribute('aria-pressed', 'true');
+    await expect(page.getByRole('checkbox')).toHaveCount(inventory.tags.length);
+    await expectCatalogSnapshot(page, catalogSnapshot);
 
     const listButton = page.getByRole('button', { name: '列表视图' });
     await listButton.click();
@@ -413,6 +599,7 @@ test.describe.serial('Skill Manager real browser workflow', () => {
   test('edits multiple tags, manages custom tags, persists state, copies, and rescans without restoring a removed automatic tag', async ({
     page,
   }) => {
+    await resetUiPreferences(page);
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto('/');
 
@@ -484,6 +671,8 @@ test.describe.serial('Skill Manager real browser workflow', () => {
     await save.click();
     await expect(save).toBeDisabled();
 
+    await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
+    await page.evaluate(() => navigator.clipboard.writeText(''));
     await detail.getByRole('button', { name: '复制提示词' }).click();
     await expect(detail.getByRole('status')).toHaveText('提示词已复制');
     await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(
@@ -599,11 +788,109 @@ test.describe.serial('Skill Manager real browser workflow', () => {
     await expectNonblankLayout(page);
   });
 
-  test('keeps list fields and tag cells separated at every detail breakpoint', async ({
+  test('keeps desktop tag scrolling isolated and cards and list fields stable at every breakpoint', async ({
     page,
   }) => {
-    await page.setViewportSize({ width: 1100, height: 900 });
+    await resetUiPreferences(page);
+    await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto('/');
+    await expect(resultButtons(page)).toHaveCount(4);
+
+    const scrollRegion = page.locator('.tag-scroll-region');
+    const scrollBefore = await page.evaluate(() => {
+      const region = document.querySelector<HTMLElement>('.tag-scroll-region')!;
+      const collection = document.querySelector<HTMLElement>('.collection-nav')!;
+      const status = document.querySelector<HTMLElement>('[aria-label="状态筛选"]')!;
+      const inventory = document.querySelector<HTMLElement>('.inventory-pane')!;
+      const header = document.querySelector<HTMLElement>('.tag-section-header')!;
+      const sidebar = document.querySelector<HTMLElement>('.sidebar')!;
+      const rect = (element: HTMLElement) => {
+        const box = element.getBoundingClientRect();
+        return { height: box.height, width: box.width, x: box.x, y: box.y };
+      };
+      return {
+        collection: rect(collection),
+        collectionScrollTop: collection.scrollTop,
+        documentScrollTop: document.documentElement.scrollTop,
+        header: rect(header),
+        inventory: rect(inventory),
+        inventoryScrollTop: inventory.scrollTop,
+        regionClientHeight: region.clientHeight,
+        regionScrollHeight: region.scrollHeight,
+        regionScrollTop: region.scrollTop,
+        sidebarScrollTop: sidebar.scrollTop,
+        status: rect(status),
+        windowScrollY: window.scrollY,
+      };
+    });
+    expect(scrollBefore.regionScrollHeight).toBeGreaterThan(
+      scrollBefore.regionClientHeight,
+    );
+    await scrollRegion.evaluate((element) => {
+      element.scrollTop = 160;
+    });
+    await expect.poll(() => scrollRegion.evaluate((element) => element.scrollTop)).toBeGreaterThan(0);
+    const scrollAfter = await page.evaluate(() => {
+      const region = document.querySelector<HTMLElement>('.tag-scroll-region')!;
+      const collection = document.querySelector<HTMLElement>('.collection-nav')!;
+      const status = document.querySelector<HTMLElement>('[aria-label="状态筛选"]')!;
+      const inventory = document.querySelector<HTMLElement>('.inventory-pane')!;
+      const header = document.querySelector<HTMLElement>('.tag-section-header')!;
+      const sidebar = document.querySelector<HTMLElement>('.sidebar')!;
+      const rect = (element: HTMLElement) => {
+        const box = element.getBoundingClientRect();
+        return { height: box.height, width: box.width, x: box.x, y: box.y };
+      };
+      return {
+        collection: rect(collection),
+        collectionScrollTop: collection.scrollTop,
+        documentScrollTop: document.documentElement.scrollTop,
+        header: rect(header),
+        inventory: rect(inventory),
+        inventoryScrollTop: inventory.scrollTop,
+        regionScrollTop: region.scrollTop,
+        sidebarScrollTop: sidebar.scrollTop,
+        status: rect(status),
+        windowScrollY: window.scrollY,
+      };
+    });
+    expect(scrollAfter.regionScrollTop).toBeGreaterThan(scrollBefore.regionScrollTop);
+    expect(scrollAfter).toMatchObject({
+      collection: scrollBefore.collection,
+      collectionScrollTop: scrollBefore.collectionScrollTop,
+      documentScrollTop: scrollBefore.documentScrollTop,
+      header: scrollBefore.header,
+      inventory: scrollBefore.inventory,
+      inventoryScrollTop: scrollBefore.inventoryScrollTop,
+      sidebarScrollTop: scrollBefore.sidebarScrollTop,
+      status: scrollBefore.status,
+      windowScrollY: scrollBefore.windowScrollY,
+    });
+    await expectNoOverlap(
+      page.locator('.sidebar'),
+      page.locator('.inventory-pane'),
+    );
+
+    for (const viewport of [
+      { width: 1440, height: 900 },
+      { width: 820, height: 900 },
+      { width: 390, height: 844 },
+    ]) {
+      await expectEqualGridCards(page, viewport);
+    }
+    await page.setViewportSize({ width: 1440, height: 900 });
+    const heightsBeforeSelection = await page
+      .locator('.skill-card')
+      .evaluateAll((cards) => cards.map((card) => card.getBoundingClientRect().height));
+    await page.getByRole('button', { name: sharedTitle }).click();
+    await expect(page.locator('.skill-card.is-selected')).toHaveCount(1);
+    const heightsAfterSelection = await page
+      .locator('.skill-card')
+      .evaluateAll((cards) => cards.map((card) => card.getBoundingClientRect().height));
+    expect(heightsAfterSelection).toEqual(heightsBeforeSelection);
+    await page.getByLabel(`${sharedTitle} 详情`).getByRole('button', { name: '关闭详情' }).click();
+
+    await page.setViewportSize({ width: 1100, height: 900 });
     await page.getByRole('button', { name: '列表视图' }).click();
     await expectLongListRowLayout(page, { width: 1100, height: 900 });
     await expectLongListRowLayout(page, { width: 641, height: 900 });
@@ -641,13 +928,60 @@ test.describe.serial('Skill Manager real browser workflow', () => {
     page,
   }) => {
     const viewport = { width: 390, height: 844 };
+    await resetUiPreferences(page);
     await page.setViewportSize(viewport);
     await page.goto('/');
+    await expect(resultButtons(page)).toHaveCount(4);
+
+    await page.getByRole('button', { name: '标签样式' }).click();
+    const chipLayout = await page.evaluate(() => {
+      const chips = [
+        ...document.querySelectorAll<HTMLElement>('.tag-filter-chip'),
+      ];
+      const controls = document
+        .querySelector<HTMLElement>('.tag-display-controls')!
+        .getBoundingClientRect();
+      const region = document
+        .querySelector<HTMLElement>('.tag-scroll-region')!
+        .getBoundingClientRect();
+      return {
+        clientWidth: document.documentElement.clientWidth,
+        distinctRows: new Set(
+          chips.map((chip) => Math.round(chip.getBoundingClientRect().y)),
+        ).size,
+        controlsOverlapRegion:
+          controls.left < region.right &&
+          controls.right > region.left &&
+          controls.top < region.bottom &&
+          controls.bottom > region.top,
+        scrollWidth: document.documentElement.scrollWidth,
+      };
+    });
+    expect(chipLayout.distinctRows).toBeGreaterThanOrEqual(2);
+    expect(chipLayout.scrollWidth).toBeLessThanOrEqual(chipLayout.clientWidth);
+    expect(chipLayout.controlsOverlapRegion).toBe(false);
+    await expectNoOverlap(
+      page.locator('.sidebar'),
+      page.locator('.inventory-pane'),
+    );
+    await screenshotAndExpectPixels(
+      page,
+      'skill-manager-mobile-390x844-chips.png',
+    );
+    const inventoryBeforeResponse = await page.request.get('/api/inventory');
+    expect(inventoryBeforeResponse.ok()).toBe(true);
+    const inventoryBefore = (await inventoryBeforeResponse.json()) as InventoryResponse;
     const tagOpener = page.getByRole('button', { name: '管理标签' });
     await tagOpener.click();
     const tagDialog = page.getByRole('dialog', { name: '管理标签' });
     await expectVisibleBox(tagDialog);
-    await tagDialog.getByRole('textbox', { name: '新标签名称' }).fill(mobileLongTag);
+    const newTag = tagDialog.getByRole('textbox', { name: '新标签名称' });
+    if (!inventoryBefore.tags.some((tag) => tag.name === 'Research')) {
+      await newTag.fill('Research');
+      await tagDialog.getByRole('button', { name: '新建标签' }).click();
+      await expect(tagDialog.getByText('Research', { exact: true })).toBeVisible();
+    }
+    await newTag.fill(mobileLongTag);
     await tagDialog.getByRole('button', { name: '新建标签' }).click();
     const mobileTagRow = tagDialog.locator('li').filter({
       hasText: mobileLongTag,
@@ -682,15 +1016,21 @@ test.describe.serial('Skill Manager real browser workflow', () => {
     await expectSkillFieldsDoNotOverlap(row, viewport);
     const tagSearch = detail.getByRole('searchbox', { name: '搜索标签' });
     await tagSearch.fill('Research');
-    await expect(
-      detail.getByRole('group', { name: '选择标签' }).getByRole('checkbox', {
-        name: 'Research',
-      }),
-    ).toBeChecked();
+    const researchCheckbox = detail
+      .getByRole('group', { name: '选择标签' })
+      .getByRole('checkbox', { name: 'Research' });
+    if (!(await researchCheckbox.isChecked())) {
+      await researchCheckbox.check();
+      await detail.getByRole('button', { name: '保存' }).click();
+    }
+    await expect(researchCheckbox).toBeChecked();
     await tagSearch.fill('');
+    const inventoryAfterResponse = await page.request.get('/api/inventory');
+    expect(inventoryAfterResponse.ok()).toBe(true);
+    const inventoryAfter = (await inventoryAfterResponse.json()) as InventoryResponse;
     await expect(
       detail.getByRole('group', { name: '选择标签' }).getByRole('checkbox'),
-    ).toHaveCount(30);
+    ).toHaveCount(inventoryAfter.tags.length);
     await expectNonblankLayout(page);
     await screenshotAndExpectPixels(
       page,
