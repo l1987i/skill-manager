@@ -327,6 +327,23 @@ export const createApp = (deps: AppDependencies): express.Express => {
     return mergeInventory(snapshot, await deps.store.load());
   };
 
+  const readOnlyInventory = async (): Promise<InventoryResponse> => {
+    let scanned: ScanSnapshot;
+    try {
+      scanned = await runScanner(deps.roots);
+    } catch {
+      throw new ScanFailure();
+    }
+    if (
+      scanned.skills.length === 0 &&
+      scanned.roots.length > 0 &&
+      scanned.roots.every(({ healthy }) => !healthy)
+    ) {
+      throw new ScanFailure();
+    }
+    return mergeInventory(scanned, await deps.store.load());
+  };
+
   const inventory = async (forceScan = false): Promise<InventoryResponse> => {
     if (!forceScan && snapshot !== undefined) {
       return mergeInventory(snapshot, await deps.store.load());
@@ -359,6 +376,14 @@ export const createApp = (deps: AppDependencies): express.Express => {
 
   app.get('/api/health', (_request, response) => {
     response.json({ service: 'codex-skill-manager', status: 'ok' });
+  });
+
+  app.get('/api/inventory/read-only', async (_request, response, next) => {
+    try {
+      response.json(await readOnlyInventory());
+    } catch (error) {
+      next(error);
+    }
   });
 
   app.get('/api/inventory', async (_request, response, next) => {

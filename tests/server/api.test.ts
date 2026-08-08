@@ -367,6 +367,78 @@ describe('skill manager API request perimeter', () => {
 });
 
 describe('skill manager scan composition', () => {
+  it('serves a read-only cold inventory without changing user data or publishing the normal snapshot', async () => {
+    const { store, dataPath } = await createTestStoreHarness();
+    const before = await readFile(dataPath);
+    const reconcile = vi.spyOn(store, 'reconcileSeenSkills');
+    const scan = vi.fn(async () => makeSnapshot());
+    const app = createApp({ token: TEST_TOKEN, roots: [], scan, store });
+
+    const readOnly = await request(app)
+      .get('/api/inventory/read-only')
+      .set('Host', '127.0.0.1:43127');
+
+    expect(readOnly.status).toBe(200);
+    expect(readOnly.body.skills[0]).toMatchObject({
+      id: 'skill-one',
+      tagIds: [],
+    });
+    expect(await readFile(dataPath)).toEqual(before);
+    expect(reconcile).not.toHaveBeenCalled();
+
+    const normal = await request(app)
+      .get('/api/inventory')
+      .set('Host', '127.0.0.1:43127');
+
+    expect(normal.status).toBe(200);
+    expect(normal.body.skills[0].tagIds.length).toBeGreaterThanOrEqual(2);
+    expect(scan).toHaveBeenCalledTimes(2);
+    expect(reconcile).toHaveBeenCalledTimes(1);
+    expect(await readFile(dataPath)).not.toEqual(before);
+  });
+
+  it.each([
+    [
+      'scanner exception',
+      async () => Promise.reject(new Error('/private/root unavailable')),
+    ],
+    [
+      'all roots unhealthy',
+      async () =>
+        makeSnapshot({
+          skills: [],
+          roots: [
+            {
+              kind: 'custom',
+              root: '/safe/unavailable',
+              healthy: false,
+              warnings: ['Root unavailable.'],
+              skillIds: [],
+              scannedAt: '2026-08-07T00:00:00.000Z',
+            },
+          ],
+        }),
+    ],
+  ])(
+    'maps read-only %s to a scan failure without changing user data',
+    async (_label, scan) => {
+      const { store, dataPath } = await createTestStoreHarness();
+      const before = await readFile(dataPath);
+      const app = createApp({ token: TEST_TOKEN, roots: [], scan, store });
+
+      const response = await request(app)
+        .get('/api/inventory/read-only')
+        .set('Host', 'localhost:43127');
+
+      expect(response.status).toBe(503);
+      expect(response.body.error).toEqual({
+        code: 'SCAN_FAILED',
+        message: '扫描失败，请检查技能目录配置。',
+      });
+      expect(await readFile(dataPath)).toEqual(before);
+    },
+  );
+
   it('maps an initial scanner exception to an actionable scan failure', async () => {
     const app = createApp({
       token: TEST_TOKEN,
