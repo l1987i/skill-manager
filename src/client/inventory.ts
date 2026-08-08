@@ -19,6 +19,7 @@ const SOURCE_SEARCH_LABELS: Record<SourceKind, string> = {
 export type HealthFilter = 'healthy' | 'warning';
 export type ScopeFilter = 'all' | 'favorites' | 'untagged';
 export type ViewMode = 'grid' | 'list';
+export type TagDisplayMode = 'list' | 'chips';
 
 export interface InventoryFilters {
   query: string;
@@ -32,6 +33,7 @@ export interface InventoryFilters {
 export interface InventoryPreferences {
   version: 2;
   view: ViewMode;
+  tagDisplay: TagDisplayMode;
   source: SourceKind | null;
   health: HealthFilter[];
   scope: ScopeFilter;
@@ -54,6 +56,7 @@ export const LEGACY_PREFERENCES_KEY = 'codex-skill-manager:inventory:v1';
 export const DEFAULT_PREFERENCES: InventoryPreferences = {
   version: 2,
   view: 'grid',
+  tagDisplay: 'list',
   source: null,
   health: [],
   scope: 'all',
@@ -244,6 +247,7 @@ const parseV2Preferences = (raw: string): InventoryPreferences => {
     return {
       version: 2,
       view: value.view,
+      tagDisplay: value.tagDisplay === 'chips' ? 'chips' : 'list',
       source: value.source,
       health: [...new Set(value.health)],
       scope: value.scope,
@@ -311,6 +315,7 @@ const parseLegacyPreferences = (raw: string): InventoryPreferences => {
     return {
       version: 2,
       view: value.view,
+      tagDisplay: 'list',
       source,
       health: [...new Set(value.health)],
       scope,

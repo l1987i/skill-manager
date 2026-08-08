@@ -676,6 +676,17 @@ export const App = ({ api }: AppProps) => {
             setPreferences((current) => ({ ...current, scope }))
           }
           selectedTagIds={preferences.selectedTagIds}
+          tagDisplay={preferences.tagDisplay}
+          onTagDisplayChange={(tagDisplay) =>
+            setPreferences((current) => ({
+              ...current,
+              tagDisplay,
+              selectedTagIds:
+                tagDisplay === 'chips' && current.selectedTagIds.length > 1
+                  ? []
+                  : current.selectedTagIds,
+            }))
+          }
           onTagPrimary={(tagId) =>
             setPreferences((current) => ({
               ...current,

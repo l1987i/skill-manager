@@ -77,6 +77,8 @@ const sidebarProps = {
   selectedTagIds: ['product'] as readonly string[],
   onTagPrimary: vi.fn(),
   onTagToggle: vi.fn(),
+  tagDisplay: 'list' as const,
+  onTagDisplayChange: vi.fn(),
   health: ['warning'] as const,
   onHealthToggle: vi.fn(),
 };
@@ -94,13 +96,43 @@ describe('Sidebar', () => {
       '全部技能，8 项',
       '收藏，3 项',
       '无标签，2 项',
+      '列表样式',
+      '标签样式',
       '产品，5 项',
       '原型安全，1 项',
       '正常，6 项',
       '有警告，2 项',
     ]);
     expect(screen.getByRole('heading', { name: '标签' })).toBeInTheDocument();
+    expect(document.querySelector('.tag-section-header')).toBeInTheDocument();
+    expect(document.querySelector('.tag-scroll-region')).toBeInTheDocument();
     expect(screen.queryByRole('group', { name: '来源筛选' })).not.toBeInTheDocument();
+  });
+
+  it('reports display changes with accurate pressed states and titles', () => {
+    const onTagDisplayChange = vi.fn();
+    render(
+      <Sidebar
+        {...sidebarProps}
+        onTagDisplayChange={onTagDisplayChange}
+      />,
+    );
+
+    const displayControls = screen.getByRole('group', { name: '显示方式' });
+    const listButton = within(displayControls).getByRole('button', {
+      name: '列表样式',
+    });
+    const chipButton = within(displayControls).getByRole('button', {
+      name: '标签样式',
+    });
+    expect(listButton).toHaveAttribute('title', '列表样式');
+    expect(listButton).toHaveAttribute('aria-pressed', 'true');
+    expect(chipButton).toHaveAttribute('title', '标签样式');
+    expect(chipButton).toHaveAttribute('aria-pressed', 'false');
+
+    fireEvent.click(chipButton);
+
+    expect(onTagDisplayChange).toHaveBeenCalledWith('chips');
   });
 
   it('exposes scope selection and reports scope changes', () => {
@@ -177,6 +209,33 @@ describe('Sidebar', () => {
         'true',
       );
     }
+  });
+
+  it('renders chip buttons without combination checkboxes', () => {
+    const onTagPrimary = vi.fn();
+    const onTagToggle = vi.fn();
+    const { container } = render(
+      <Sidebar
+        {...sidebarProps}
+        tagDisplay="chips"
+        onTagPrimary={onTagPrimary}
+        onTagToggle={onTagToggle}
+      />,
+    );
+
+    expect(screen.queryByRole('checkbox')).not.toBeInTheDocument();
+    expect(container.querySelectorAll('.tag-filter-chip')).toHaveLength(2);
+    const selectedChip = screen.getByRole('button', { name: '产品，5 项' });
+    const otherChip = screen.getByRole('button', { name: '原型安全，1 项' });
+    expect(selectedChip).toHaveAttribute('aria-pressed', 'true');
+    expect(selectedChip).toHaveAttribute('aria-current', 'page');
+    expect(otherChip).toHaveAttribute('aria-pressed', 'false');
+    expect(otherChip).not.toHaveAttribute('aria-current');
+
+    fireEvent.click(otherChip);
+
+    expect(onTagPrimary).toHaveBeenCalledWith('__proto__');
+    expect(onTagToggle).not.toHaveBeenCalled();
   });
 });
 

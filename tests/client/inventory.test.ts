@@ -363,6 +363,7 @@ describe('inventory preferences', () => {
     savePreferences(storage, {
       version: 2,
       view: 'list',
+      tagDisplay: 'chips',
       source: 'plugin',
       health: ['warning'],
       scope: 'favorites',
@@ -373,6 +374,7 @@ describe('inventory preferences', () => {
     expect(loadPreferences(storage)).toEqual({
       version: 2,
       view: 'list',
+      tagDisplay: 'chips',
       source: 'plugin',
       health: ['warning'],
       scope: 'favorites',
@@ -384,6 +386,7 @@ describe('inventory preferences', () => {
     const raw = JSON.stringify({
       version: 2,
       view: 'grid',
+      tagDisplay: 'chips',
       source: null,
       health: ['warning', 'warning', 'healthy'],
       scope: 'all',
@@ -393,6 +396,7 @@ describe('inventory preferences', () => {
     expect(loadPreferences({ getItem: () => raw })).toEqual({
       version: 2,
       view: 'grid',
+      tagDisplay: 'chips',
       source: null,
       health: ['warning', 'healthy'],
       scope: 'all',
@@ -409,8 +413,37 @@ describe('inventory preferences', () => {
 
     expect(DEFAULT_PREFERENCES.health).toEqual([]);
     expect(DEFAULT_PREFERENCES.selectedTagIds).toEqual([]);
+    expect(DEFAULT_PREFERENCES.tagDisplay).toBe('list');
     expect(loadPreferences(storage)).toEqual(DEFAULT_PREFERENCES);
   });
+
+  it.each([
+    ['missing', undefined],
+    ['invalid', 'tiles'],
+  ] as const)(
+    'falls back to list for a %s tag display while preserving other valid v2 fields',
+    (_label, tagDisplay) => {
+      const raw = JSON.stringify({
+        version: 2,
+        view: 'list',
+        ...(tagDisplay === undefined ? {} : { tagDisplay }),
+        source: 'agents',
+        health: ['warning'],
+        scope: 'favorites',
+        selectedTagIds: ['product', 'research'],
+      });
+
+      expect(loadPreferences({ getItem: () => raw })).toEqual({
+        version: 2,
+        view: 'list',
+        tagDisplay: 'list',
+        source: 'agents',
+        health: ['warning'],
+        scope: 'favorites',
+        selectedTagIds: ['product', 'research'],
+      });
+    },
+  );
 
   it.each([
     null,
@@ -498,6 +531,7 @@ describe('inventory preferences', () => {
     expect(loadPreferences(storage)).toEqual({
       version: 2,
       view: 'list',
+      tagDisplay: 'list',
       source: 'codex',
       health: ['warning'],
       scope,

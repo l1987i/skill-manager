@@ -104,6 +104,86 @@ describe('App inventory', () => {
     expect(screen.getByRole('combobox', { name: '工具栏状态筛选' })).toBeInTheDocument();
   });
 
+  it('clears a multi-tag filter when switching to chips and persists the mode', async () => {
+    const api = createFakeApi();
+    render(<App api={api} />);
+    await screen.findByText('PM Make');
+
+    fireEvent.click(
+      screen.getByRole('checkbox', { name: '加入组合筛选 产品设计' }),
+    );
+    fireEvent.click(
+      screen.getByRole('checkbox', { name: '加入组合筛选 常用' }),
+    );
+    expect(screen.getByText('PM Make')).toBeInTheDocument();
+    expect(screen.queryByText('Skill Review')).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: '标签样式' }));
+
+    expect(screen.getByText('PM Make')).toBeInTheDocument();
+    expect(screen.getByText('Skill Review')).toBeInTheDocument();
+    expect(screen.queryByRole('checkbox')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '标签样式' })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    );
+    await waitFor(() =>
+      expect(JSON.parse(window.localStorage.getItem(PREFERENCES_KEY) ?? '{}')).toMatchObject({
+        tagDisplay: 'chips',
+        selectedTagIds: [],
+      }),
+    );
+    expect(api.getInventory).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps one tag across modes and makes chip selection exclusive and clearable', async () => {
+    const api = createFakeApi();
+    render(<App api={api} />);
+    await screen.findByText('PM Make');
+
+    fireEvent.click(screen.getByRole('button', { name: '产品设计，1 项' }));
+    fireEvent.click(screen.getByRole('button', { name: '标签样式' }));
+    expect(screen.getByRole('button', { name: '产品设计，1 项' })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    );
+    expect(screen.queryByText('Skill Review')).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: '技能开发，1 项' }));
+    expect(screen.getByRole('button', { name: '产品设计，1 项' })).toHaveAttribute(
+      'aria-pressed',
+      'false',
+    );
+    expect(screen.getByRole('button', { name: '技能开发，1 项' })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    );
+    expect(screen.queryByText('PM Make')).not.toBeInTheDocument();
+    expect(screen.getByText('Skill Review')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: '技能开发，1 项' }));
+    expect(screen.getByRole('button', { name: '技能开发，1 项' })).toHaveAttribute(
+      'aria-pressed',
+      'false',
+    );
+    expect(screen.getByText('PM Make')).toBeInTheDocument();
+    expect(screen.getByText('Skill Review')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: '产品设计，1 项' }));
+    fireEvent.click(screen.getByRole('button', { name: '列表样式' }));
+    expect(
+      screen.getByRole('checkbox', { name: '移出组合筛选 产品设计' }),
+    ).toBeChecked();
+    expect(screen.queryByText('Skill Review')).not.toBeInTheDocument();
+    await waitFor(() =>
+      expect(JSON.parse(window.localStorage.getItem(PREFERENCES_KEY) ?? '{}')).toMatchObject({
+        tagDisplay: 'list',
+        selectedTagIds: ['builtin:product-design'],
+      }),
+    );
+    expect(api.getInventory).toHaveBeenCalledTimes(1);
+  });
+
   it('keeps catalog counts stable while filters change visible results', async () => {
     const source = (
       kind: 'codex' | 'agents' | 'cc-switch' | 'plugin' | 'custom',
@@ -199,6 +279,8 @@ describe('App inventory', () => {
       '全部技能，5 项',
       '收藏，2 项',
       '无标签，1 项',
+      '列表样式',
+      '标签样式',
       '产品，2 项',
       '研究，2 项',
       '运维，1 项',
