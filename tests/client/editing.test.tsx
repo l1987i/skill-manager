@@ -69,8 +69,9 @@ describe('skill detail editing', () => {
 
     fireEvent.click(await screen.findByRole('button', { name: 'PM Make' }));
     fireEvent.click(screen.getByRole('button', { name: '收藏 PM Make' }));
-    fireEvent.click(screen.getByRole('checkbox', { name: '产品设计' }));
-    fireEvent.click(screen.getByRole('checkbox', { name: '常用' }));
+    fireEvent.click(screen.getByRole('button', { name: '添加标签' }));
+    fireEvent.click(screen.getByRole('button', { name: '添加标签 产品设计' }));
+    fireEvent.click(screen.getByRole('button', { name: '添加标签 常用' }));
     fireEvent.change(screen.getByRole('textbox', { name: '备注' }), {
       target: { value: 'PRD 前使用' },
     });
@@ -89,8 +90,8 @@ describe('skill detail editing', () => {
       'aria-pressed',
       'true',
     );
-    expect(screen.getByRole('checkbox', { name: '产品设计' })).toBeChecked();
-    expect(screen.getByRole('checkbox', { name: '常用' })).toBeChecked();
+    expect(screen.getByRole('button', { name: '移除标签 产品设计' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '移除标签 常用' })).toBeInTheDocument();
     expect(screen.getByRole('textbox', { name: '备注' })).toHaveValue('PRD 前使用');
     expect(screen.getByRole('button', { name: '保存' })).toBeDisabled();
   });
@@ -122,17 +123,20 @@ describe('skill detail editing', () => {
     );
   });
 
-  it('cancels drafts and prevents silent loss when switching Skills', async () => {
+  it('closes directly from the footer but prevents silent loss when switching Skills', async () => {
     const api = createFakeApi();
     const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
     render(<App api={api} />);
 
     fireEvent.click(await screen.findByRole('button', { name: 'PM Make' }));
-    const note = screen.getByRole('textbox', { name: '备注' });
+    let note = screen.getByRole('textbox', { name: '备注' });
     fireEvent.change(note, { target: { value: '临时改动' } });
-    fireEvent.click(screen.getByRole('button', { name: '取消' }));
-    expect(note).toHaveValue('PRD 前使用');
+    fireEvent.click(screen.getByRole('button', { name: '关闭' }));
+    expect(confirm).not.toHaveBeenCalled();
+    expect(screen.queryByRole('complementary', { name: 'PM Make 详情' })).not.toBeInTheDocument();
 
+    fireEvent.click(await screen.findByRole('button', { name: 'PM Make' }));
+    note = screen.getByRole('textbox', { name: '备注' });
     fireEvent.change(note, { target: { value: '尚未保存' } });
     fireEvent.click(screen.getByRole('button', { name: 'Skill Review' }));
     expect(confirm).toHaveBeenCalledWith('未保存的更改将丢失，继续吗？');
@@ -402,7 +406,7 @@ describe('tag management', () => {
       '请等待标签修改完成后再扫描',
     );
     expect(screen.getByRole('button', { name: '取消收藏 PM Make' })).toBeDisabled();
-    expect(screen.getByRole('checkbox', { name: '产品设计' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: '移除标签 产品设计' })).toBeDisabled();
     expect(screen.getByRole('textbox', { name: '备注' })).toBeDisabled();
     fireEvent.click(screen.getByRole('button', { name: '取消收藏 PM Make' }));
     expect(api.updateSkill).not.toHaveBeenCalled();
@@ -465,7 +469,7 @@ describe('tag management', () => {
   it('blocks tag management without resetting a dirty Skill draft', async () => {
     render(<App api={createFakeApi()} />);
     fireEvent.click(await screen.findByRole('button', { name: 'PM Make' }));
-    fireEvent.click(screen.getByRole('checkbox', { name: '产品设计' }));
+    fireEvent.click(screen.getByRole('button', { name: '移除标签 产品设计' }));
     fireEvent.change(screen.getByRole('textbox', { name: '备注' }), {
       target: { value: '尚未保存的标签草稿' },
     });
@@ -476,12 +480,12 @@ describe('tag management', () => {
     expect(screen.getByRole('alert')).toHaveTextContent(
       '请先保存或取消当前修改',
     );
-    expect(screen.getByRole('checkbox', { name: '产品设计' })).not.toBeChecked();
+    expect(screen.queryByRole('button', { name: '移除标签 产品设计' })).not.toBeInTheDocument();
     expect(screen.getByRole('textbox', { name: '备注' })).toHaveValue(
       '尚未保存的标签草稿',
     );
 
-    fireEvent.click(screen.getByRole('button', { name: '取消' }));
+    fireEvent.click(screen.getByRole('button', { name: '关闭' }));
     fireEvent.click(screen.getByRole('button', { name: '管理标签' }));
     expect(screen.getByRole('dialog', { name: '管理标签' })).toBeInTheDocument();
   });
@@ -534,7 +538,7 @@ describe('tag management', () => {
       within(dialog).getByRole('button', { name: '确认删除 产品设计' }),
     );
     await waitFor(() => expect(api.deleteTag).toHaveBeenCalledTimes(1));
-    expect(screen.getByRole('checkbox', { name: '常用' })).toBeChecked();
+    expect(screen.getByRole('button', { name: '移除标签 常用' })).toBeInTheDocument();
     expect(screen.getByRole('textbox', { name: '备注' })).toHaveValue(
       '保存后再删除',
     );
@@ -638,8 +642,8 @@ describe('tag management', () => {
         confirm: true,
       }),
     );
-    expect(screen.queryByRole('checkbox', { name: '产品设计' })).not.toBeInTheDocument();
-    expect(screen.getByRole('checkbox', { name: '常用' })).toBeChecked();
+    expect(screen.queryByRole('button', { name: '移除标签 产品设计' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '移除标签 常用' })).toBeInTheDocument();
     expect(screen.getByRole('textbox', { name: '备注' })).toHaveValue('PRD 前使用');
     expect(screen.getByRole('button', { name: '取消收藏 PM Make' })).toBeInTheDocument();
   });
@@ -715,7 +719,7 @@ describe('edit lifecycle guards', () => {
 
     expect(screen.getByRole('button', { name: '正在扫描技能' })).toBeDisabled();
     expect(screen.getByRole('button', { name: '取消收藏 PM Make' })).toBeDisabled();
-    expect(screen.getByRole('checkbox', { name: '产品设计' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: '移除标签 产品设计' })).toBeDisabled();
     expect(screen.getByRole('textbox', { name: '备注' })).toBeDisabled();
     expect(screen.getByRole('button', { name: '管理标签' })).toBeDisabled();
     fireEvent.click(screen.getByRole('button', { name: '取消收藏 PM Make' }));
@@ -787,7 +791,7 @@ describe('edit lifecycle guards', () => {
     expect(screen.getByRole('status', { name: '库存写入状态' })).toHaveTextContent(
       '请先保存或取消当前修改后再扫描',
     );
-    fireEvent.click(screen.getByRole('button', { name: '取消' }));
+    fireEvent.click(screen.getByRole('button', { name: '关闭' }));
     expect(screen.getByRole('button', { name: '重新扫描' })).toBeEnabled();
 
     fireEvent.click(screen.getByRole('button', { name: '管理标签' }));

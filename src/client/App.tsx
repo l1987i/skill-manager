@@ -253,6 +253,14 @@ export const App = ({ api }: AppProps) => {
     }, 0);
   };
 
+  const dismissDetail = (): void => {
+    const previous = selectedSkillId;
+    setSelectedSkillId(null);
+    setDetailDirty(false);
+    setDetailError(null);
+    if (previous !== null) focusSkill(previous);
+  };
+
   const closeDetail = (): void => {
     if (
       detailDirty &&
@@ -260,11 +268,7 @@ export const App = ({ api }: AppProps) => {
     ) {
       return;
     }
-    const previous = selectedSkillId;
-    setSelectedSkillId(null);
-    setDetailDirty(false);
-    setDetailError(null);
-    if (previous !== null) focusSkill(previous);
+    dismissDetail();
   };
 
   const selectSkill = (skillId: string): void => {
@@ -812,7 +816,7 @@ export const App = ({ api }: AppProps) => {
                   ? detailError.message
                   : ''
               }
-              onClose={closeDetail}
+              onClose={dismissDetail}
               onFavorite={() => void toggleFavorite()}
               onSave={saveSkill}
               onDirtyChange={setDetailDirty}

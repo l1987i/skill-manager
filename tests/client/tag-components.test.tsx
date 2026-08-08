@@ -345,6 +345,15 @@ describe('responsive tag layout contracts', () => {
     );
   });
 
+  it('shows larger two-line descriptions only in grid cards', () => {
+    expect(clientStyles).toMatch(
+      /\.skill-card \.skill-description\s*\{[^}]*display:\s*-webkit-box;[^}]*font-size:\s*14px;[^}]*white-space:\s*normal;[^}]*-webkit-box-orient:\s*vertical;[^}]*-webkit-line-clamp:\s*2;/u,
+    );
+    expect(clientStyles).not.toMatch(
+      /\.skill-row \.skill-description\s*\{[^}]*-webkit-line-clamp:\s*2;/u,
+    );
+  });
+
   it('reserves enough native select space for its arrow and counts', () => {
     expect(clientStyles).toMatch(
       /\.toolbar select\s*\{[^}]*max-width:\s*160px;[^}]*padding:\s*0 38px 0 10px;/u,
@@ -557,7 +566,8 @@ describe('Skill list tags', () => {
 
 describe('Skill grid card layout', () => {
   it('omits source badges and renders tags after the prompt', () => {
-    const skill = makeSkill({ tagIds: ['one', 'two'] });
+    const description = 'A long description that should remain available in a tooltip.';
+    const skill = makeSkill({ description, tagIds: ['one', 'two'] });
     const { container } = render(
       <SkillGrid
         skills={[skill]}
@@ -570,6 +580,8 @@ describe('Skill grid card layout', () => {
     const tagRegion = card?.querySelector('.skill-tags');
 
     expect(card?.querySelector('.source-badges')).not.toBeInTheDocument();
+    expect(card?.querySelector('.skill-description')).toHaveAttribute('title', description);
+    expect(card?.querySelector('.skill-item-button')).toHaveAttribute('title', description);
     expect(tagRegion).toBeInTheDocument();
     expect(tagRegion?.previousElementSibling).toHaveClass('prompt-preview');
     expect(tagRegion?.nextElementSibling).toHaveClass('skill-item-button');

@@ -86,22 +86,23 @@ describe('DetailPanel tag editing', () => {
     const onSave = vi.fn(async () => true);
     render(<DetailPanel {...detailProps} onSave={onSave} />);
 
-    expect(screen.getByRole('checkbox', { name: '产品 设计' })).toBeChecked();
-    expect(screen.getByRole('checkbox', { name: '用户研究' })).toBeChecked();
-    expect(screen.getByRole('checkbox', { name: 'ＡＩ　工具' })).not.toBeChecked();
+    expect(screen.getByRole('button', { name: '移除标签 产品 设计' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '移除标签 用户研究' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '移除标签 ＡＩ　工具' })).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: '保存' })).toBeDisabled();
 
-    fireEvent.change(screen.getByRole('searchbox', { name: '搜索标签' }), {
+    fireEvent.click(screen.getByRole('button', { name: '添加标签' }));
+    fireEvent.change(screen.getByRole('searchbox', { name: '搜索未选标签' }), {
       target: { value: '  ai   工具  ' },
     });
-    expect(screen.getByRole('checkbox', { name: 'ＡＩ　工具' })).toBeInTheDocument();
-    expect(screen.queryByRole('checkbox', { name: '产品 设计' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '添加标签 ＡＩ　工具' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '添加标签 产品 设计' })).not.toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('checkbox', { name: 'ＡＩ　工具' }));
-    fireEvent.change(screen.getByRole('searchbox', { name: '搜索标签' }), {
-      target: { value: '' },
-    });
-    fireEvent.click(screen.getByRole('checkbox', { name: '产品 设计' }));
+    fireEvent.click(screen.getByRole('button', { name: '添加标签 ＡＩ　工具' }));
+    expect(screen.getByRole('searchbox', { name: '搜索未选标签' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '移除标签 ＡＩ　工具' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '添加标签 ＡＩ　工具' })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '移除标签 产品 设计' }));
     fireEvent.change(screen.getByRole('textbox', { name: '备注' }), {
       target: { value: '新备注' },
     });
@@ -115,32 +116,34 @@ describe('DetailPanel tag editing', () => {
     );
   });
 
-  it('reports no matches and resets dirty tag and note edits', () => {
+  it('reports no matches and requests direct close for a dirty draft', () => {
     const onDirtyChange = vi.fn();
-    render(<DetailPanel {...detailProps} onDirtyChange={onDirtyChange} />);
+    const onClose = vi.fn();
+    render(
+      <DetailPanel
+        {...detailProps}
+        onClose={onClose}
+        onDirtyChange={onDirtyChange}
+      />,
+    );
 
-    fireEvent.click(screen.getByRole('checkbox', { name: 'ＡＩ　工具' }));
+    fireEvent.click(screen.getByRole('button', { name: '添加标签' }));
     fireEvent.change(screen.getByRole('textbox', { name: '备注' }), {
       target: { value: '草稿' },
     });
     expect(screen.getByRole('button', { name: '保存' })).toBeEnabled();
 
-    fireEvent.change(screen.getByRole('searchbox', { name: '搜索标签' }), {
+    fireEvent.change(screen.getByRole('searchbox', { name: '搜索未选标签' }), {
       target: { value: '不存在' },
     });
     expect(
-      within(screen.getByRole('group', { name: '选择标签' })).getByRole(
+      within(screen.getByRole('group', { name: '添加标签菜单' })).getByRole(
         'status',
       ),
     ).toHaveTextContent('没有匹配的标签');
 
-    fireEvent.click(screen.getByRole('button', { name: '取消' }));
-    fireEvent.change(screen.getByRole('searchbox', { name: '搜索标签' }), {
-      target: { value: '' },
-    });
-    expect(screen.getByRole('checkbox', { name: 'ＡＩ　工具' })).not.toBeChecked();
-    expect(screen.getByRole('textbox', { name: '备注' })).toHaveValue('原备注');
-    expect(screen.getByRole('button', { name: '保存' })).toBeDisabled();
+    fireEvent.click(screen.getByRole('button', { name: '关闭' }));
+    expect(onClose).toHaveBeenCalledOnce();
     expect(onDirtyChange).toHaveBeenCalledWith(true);
   });
 
@@ -153,17 +156,18 @@ describe('DetailPanel tag editing', () => {
       />,
     );
 
-    const emptyInventory = screen.getByRole('group', { name: '选择标签' });
+    fireEvent.click(screen.getByRole('button', { name: '添加标签' }));
+    const emptyInventory = screen.getByRole('group', { name: '添加标签菜单' });
     expect(within(emptyInventory).getByRole('status')).toHaveTextContent(
       '还没有标签',
     );
     expect(emptyInventory).not.toHaveTextContent('没有匹配的标签');
 
     rerender(<DetailPanel {...detailProps} />);
-    fireEvent.change(screen.getByRole('searchbox', { name: '搜索标签' }), {
+    fireEvent.change(screen.getByRole('searchbox', { name: '搜索未选标签' }), {
       target: { value: '不存在' },
     });
-    const noMatches = screen.getByRole('group', { name: '选择标签' });
+    const noMatches = screen.getByRole('group', { name: '添加标签菜单' });
     expect(within(noMatches).getByRole('status')).toHaveTextContent(
       '没有匹配的标签',
     );
@@ -176,7 +180,8 @@ describe('DetailPanel tag editing', () => {
       <DetailPanel {...detailProps} onSave={onSave} />,
     );
 
-    fireEvent.click(screen.getByRole('checkbox', { name: 'ＡＩ　工具' }));
+    fireEvent.click(screen.getByRole('button', { name: '添加标签' }));
+    fireEvent.click(screen.getByRole('button', { name: '添加标签 ＡＩ　工具' }));
     fireEvent.change(screen.getByRole('textbox', { name: '备注' }), {
       target: { value: '未保存' },
     });
@@ -188,8 +193,8 @@ describe('DetailPanel tag editing', () => {
       note: '第二条备注',
     });
     rerender(<DetailPanel {...detailProps} skill={nextSkill} onSave={onSave} />);
-    expect(screen.getByRole('checkbox', { name: 'ＡＩ　工具' })).toBeChecked();
-    expect(screen.getByRole('checkbox', { name: '用户研究' })).not.toBeChecked();
+    expect(screen.getByRole('button', { name: '移除标签 ＡＩ　工具' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '移除标签 用户研究' })).not.toBeInTheDocument();
     expect(screen.getByRole('textbox', { name: '备注' })).toHaveValue('第二条备注');
 
     const nextTags = [tags[2]!, tags[1]!, tags[0]!];
@@ -201,7 +206,8 @@ describe('DetailPanel tag editing', () => {
         onSave={onSave}
       />,
     );
-    fireEvent.click(screen.getByRole('checkbox', { name: '产品 设计' }));
+    fireEvent.click(screen.getByRole('button', { name: '添加标签' }));
+    fireEvent.click(screen.getByRole('button', { name: '添加标签 产品 设计' }));
     fireEvent.click(screen.getByRole('button', { name: '保存' }));
 
     await waitFor(() =>
@@ -217,15 +223,15 @@ describe('DetailPanel tag editing', () => {
     const { rerender } = render(
       <DetailPanel {...detailProps} skill={skillA} />,
     );
-    const search = screen.getByRole('searchbox', { name: '搜索标签' });
+    fireEvent.click(screen.getByRole('button', { name: '添加标签' }));
+    const search = screen.getByRole('searchbox', { name: '搜索未选标签' });
     fireEvent.change(search, { target: { value: '产品' } });
-    expect(screen.getAllByRole('checkbox')).toHaveLength(1);
+    expect(screen.queryByRole('button', { name: '添加标签 ＡＩ　工具' })).not.toBeInTheDocument();
 
     rerender(
       <DetailPanel {...detailProps} skill={skillA} tags={[...tags].reverse()} />,
     );
     expect(search).toHaveValue('产品');
-    expect(screen.getAllByRole('checkbox')).toHaveLength(1);
 
     rerender(
       <DetailPanel
@@ -233,39 +239,43 @@ describe('DetailPanel tag editing', () => {
         skill={makeSkill({ id: 'skill-two', title: 'Skill Two' })}
       />,
     );
-    expect(search).toHaveValue('');
-    expect(screen.getAllByRole('checkbox')).toHaveLength(tags.length);
+    expect(screen.queryByRole('searchbox', { name: '搜索未选标签' })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '添加标签' }));
+    expect(screen.getByRole('searchbox', { name: '搜索未选标签' })).toHaveValue('');
   });
 
   it('disables all writable tag controls while pending or write blocked', () => {
     const { rerender } = render(
-      <DetailPanel {...detailProps} savePending={true} />,
+      <DetailPanel {...detailProps} />,
     );
 
-    expect(screen.getByRole('searchbox', { name: '搜索标签' })).toBeDisabled();
-    for (const checkbox of screen.getAllByRole('checkbox')) {
-      expect(checkbox).toBeDisabled();
-    }
+    fireEvent.click(screen.getByRole('button', { name: '添加标签' }));
+    rerender(<DetailPanel {...detailProps} savePending={true} />);
+    expect(screen.getByRole('searchbox', { name: '搜索未选标签' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: '添加标签' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: '移除标签 产品 设计' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: '添加标签 ＡＩ　工具' })).toBeDisabled();
     expect(screen.getByRole('textbox', { name: '备注' })).toBeDisabled();
 
     rerender(
       <DetailPanel {...detailProps} savePending={false} writeBlocked={true} />,
     );
-    expect(screen.getByRole('searchbox', { name: '搜索标签' })).toBeDisabled();
-    for (const checkbox of screen.getAllByRole('checkbox')) {
-      expect(checkbox).toBeDisabled();
-    }
+    expect(screen.getByRole('searchbox', { name: '搜索未选标签' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: '添加标签' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: '移除标签 产品 设计' })).toBeDisabled();
   });
 
-  it('uses focusable native checkboxes without custom keyboard handling', () => {
+  it('uses native tag buttons and keeps the menu open for consecutive additions', () => {
     render(<DetailPanel {...detailProps} />);
 
-    const checkbox = screen.getByRole('checkbox', { name: 'ＡＩ　工具' });
-    expect(checkbox).toHaveAttribute('type', 'checkbox');
-    checkbox.focus();
-    expect(checkbox).toHaveFocus();
-    fireEvent.click(checkbox);
-    expect(checkbox).toBeChecked();
+    const add = screen.getByRole('button', { name: '添加标签' });
+    expect(add).toHaveAttribute('type', 'button');
+    fireEvent.click(add);
+    const option = screen.getByRole('button', { name: '添加标签 ＡＩ　工具' });
+    expect(option).toHaveAttribute('type', 'button');
+    fireEvent.click(option);
+    expect(screen.getByRole('group', { name: '添加标签菜单' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '移除标签 ＡＩ　工具' })).toBeInTheDocument();
   });
 
   it('keeps source paths and health labels visible in the detail view', () => {
@@ -332,7 +342,7 @@ describe('DetailPanel tag editing', () => {
       key: 'Tab',
       shiftKey: true,
     });
-    expect(screen.getByRole('textbox', { name: '备注' })).toHaveFocus();
+    expect(screen.getByRole('button', { name: '关闭' })).toHaveFocus();
   });
 
   it.each(['resolve', 'reject'] as const)(
@@ -414,12 +424,15 @@ describe('DetailPanel tag editing', () => {
     }
   });
 
-  it('keeps the tag picker scrollable and long names away from native checkboxes', () => {
+  it('keeps only the panel body scrollable and groups footer actions', () => {
     expect(clientStyles).toMatch(
-      /\.detail-tag-list\s*\{[^}]*height:\s*\d+px;[^}]*overflow-y:\s*auto;/u,
+      /\.detail-panel\s*\{[^}]*display:\s*grid;[^}]*grid-template-rows:\s*auto minmax\(0, 1fr\) auto;[^}]*overflow:\s*hidden;/u,
     );
     expect(clientStyles).toMatch(
-      /\.detail-tag-option\s*\{[^}]*grid-template-columns:\s*auto minmax\(0, 1fr\);/u,
+      /\.detail-scroll-region\s*\{[^}]*min-height:\s*0;[^}]*overflow-y:\s*auto;/u,
+    );
+    expect(clientStyles).toMatch(
+      /\.detail-footer\s*\{[^}]*justify-content:\s*space-between;/u,
     );
   });
 });

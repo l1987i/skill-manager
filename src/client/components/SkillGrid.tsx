@@ -45,6 +45,7 @@ export const SkillGrid = ({ skills, tags, selectedSkillId, onSelect }: SkillGrid
             aria-label={skill.title}
             aria-pressed={selectedSkillId === skill.id}
             data-skill-id={skill.id}
+            title={skill.description}
             onClick={() => onSelect(skill.id)}
           />
         </article>

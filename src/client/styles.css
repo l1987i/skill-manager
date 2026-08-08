@@ -723,6 +723,15 @@ textarea:focus-visible {
   white-space: nowrap;
 }
 
+.skill-card .skill-description {
+  display: -webkit-box;
+  font-size: 14px;
+  line-height: 1.5;
+  white-space: normal;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
 .prompt-preview {
   display: -webkit-box;
   margin: 12px 0 0;
@@ -841,13 +850,14 @@ textarea:focus-visible {
 .detail-panel {
   position: sticky;
   top: 54px;
+  display: grid;
   align-self: start;
+  grid-template-rows: auto minmax(0, 1fr) auto;
   width: 300px;
   height: calc(100vh - 54px);
   min-width: 0;
-  padding: 16px;
-  overflow-x: hidden;
-  overflow-y: auto;
+  padding: 0;
+  overflow: hidden;
   border-left: 1px solid #d9dce1;
   background: #ffffff;
 }
@@ -855,14 +865,22 @@ textarea:focus-visible {
 .detail-header,
 .dialog-header,
 .section-heading,
-.detail-actions,
+.detail-footer,
 .form-actions {
   display: flex;
   align-items: center;
 }
 
+.detail-header {
+  min-height: 56px;
+  padding: 0 16px;
+  border-bottom: 1px solid #e2e4e8;
+  background: #ffffff;
+}
+
 .detail-header,
-.dialog-header {
+.dialog-header,
+.detail-footer {
   justify-content: space-between;
   gap: 12px;
 }
@@ -876,8 +894,26 @@ textarea:focus-visible {
   overflow-wrap: anywhere;
 }
 
+.detail-header h2 {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.detail-scroll-region {
+  min-height: 0;
+  padding: 0 16px;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
+}
+
+.detail-identity {
+  padding: 18px 0;
+}
+
 .canonical-name {
-  margin: 3px 0 0;
+  margin: 0;
   color: #747980;
   font-family: ui-monospace, "SFMono-Regular", Menlo, monospace;
   font-size: 11px;
@@ -885,7 +921,7 @@ textarea:focus-visible {
 }
 
 .detail-description {
-  margin: 12px 0;
+  margin: 8px 0 0;
   color: #4f545b;
   font-size: 12px;
   line-height: 1.55;
@@ -934,12 +970,12 @@ textarea:focus-visible {
 }
 
 .detail-section {
-  padding: 14px 0;
+  padding: 18px 0;
   border-top: 1px solid #e2e4e8;
 }
 
 .detail-section h3 {
-  margin: 0 0 8px;
+  margin: 0;
   color: #555a61;
   font-size: 11px;
   font-weight: 650;
@@ -962,7 +998,7 @@ textarea:focus-visible {
   grid-template-columns: auto auto;
   justify-content: start;
   gap: 6px;
-  margin-top: 8px;
+  margin-top: 10px;
 }
 
 .source-detail code {
@@ -1010,7 +1046,7 @@ textarea:focus-visible {
 
 .full-prompt {
   max-width: 100%;
-  margin: 5px 0 0;
+  margin: 10px 0 0;
   padding: 10px;
   overflow-x: auto;
   border: 1px solid #dfe2e6;
@@ -1029,17 +1065,24 @@ textarea:focus-visible {
 }
 
 .detail-form {
+  margin: 0;
+}
+
+.detail-form-fields {
   display: grid;
-  gap: 12px;
-  padding-top: 14px;
-  border-top: 1px solid #e2e4e8;
+  gap: 18px;
+  margin-top: 10px;
+}
+
+.detail-form label,
+.detail-field-label {
+  color: #555a61;
+  font-size: 11px;
 }
 
 .detail-form label {
   display: grid;
-  gap: 5px;
-  color: #555a61;
-  font-size: 11px;
+  gap: 6px;
 }
 
 .detail-form textarea,
@@ -1053,7 +1096,7 @@ textarea:focus-visible {
 
 .detail-tag-search input,
 .tag-dialog input {
-  height: 36px;
+  height: 34px;
   padding: 0 9px;
 }
 
@@ -1061,43 +1104,113 @@ textarea:focus-visible {
   min-width: 0;
 }
 
-.detail-tag-list {
-  display: grid;
-  height: 176px;
-  padding: 4px;
-  overflow-y: auto;
-  border: 1px solid #d9dce1;
+.detail-field-label {
+  display: block;
+  margin-bottom: 6px;
+}
+
+.detail-tag-chips {
+  display: flex;
+  min-height: 38px;
+  padding: 5px;
+  align-items: center;
+  align-content: flex-start;
+  flex-wrap: wrap;
+  gap: 5px;
+  border: 1px solid #cfd3d9;
   border-radius: 5px;
   background: #ffffff;
+}
+
+.detail-tag-chip,
+.detail-tag-add {
+  display: inline-flex;
+  align-items: center;
+  height: 26px;
+  min-height: 26px;
+  border-radius: 4px;
+  font-size: 11px;
+  line-height: 1;
+}
+
+.detail-tag-chip {
+  min-width: 0;
+  max-width: 100%;
+  padding-left: 7px;
+  border: 1px solid #c5d4e9;
+  background: #edf4fd;
+  color: #315d94;
+}
+
+.detail-tag-chip > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.detail-tag-chip > button {
+  display: grid;
+  flex: 0 0 24px;
+  width: 24px;
+  min-width: 24px;
+  height: 24px;
+  min-height: 24px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: #617791;
+  place-items: center;
+}
+
+.detail-tag-chip > button:hover:not(:disabled) {
+  color: #244f85;
+}
+
+.detail-tag-add {
+  gap: 4px;
+  padding: 0 7px;
+  border: 1px dashed #bfc5cc;
+  background: #ffffff;
+  color: #555b63;
+}
+
+.detail-tag-menu {
+  margin-top: 6px;
+  padding: 5px;
+  border: 1px solid #cfd3d9;
+  border-radius: 5px;
+  background: #ffffff;
+  box-shadow: 0 8px 22px rgb(27 31 36 / 12%);
+}
+
+.detail-tag-options {
+  display: grid;
+  max-height: 176px;
+  margin-top: 4px;
+  overflow-y: auto;
   align-content: start;
 }
 
 .detail-tag-option {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr);
-  align-items: start;
-  gap: 8px;
+  width: 100%;
   min-height: 34px;
-  padding: 7px 6px;
+  padding: 7px 8px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
   color: #34383e;
   font-size: 12px;
   line-height: 1.4;
+  text-align: left;
 }
 
-.detail-tag-option input {
-  width: 16px;
-  height: 16px;
-  margin: 0;
-}
-
-.detail-tag-option span {
-  min-width: 0;
-  overflow-wrap: anywhere;
+.detail-tag-option:hover:not(:disabled) {
+  background: #eef1f4;
 }
 
 .detail-tag-empty {
-  align-self: center;
-  margin: 0;
+  margin: 10px 6px;
   color: #777c83;
   font-size: 12px;
   text-align: center;
@@ -1110,12 +1223,19 @@ textarea:focus-visible {
   resize: vertical;
 }
 
+.detail-footer {
+  min-height: 64px;
+  padding: 0 16px;
+  border-top: 1px solid #dfe2e6;
+  background: #ffffff;
+}
+
 .form-actions {
   justify-content: flex-end;
   gap: 8px;
 }
 
-.form-actions button,
+.detail-footer .form-actions button,
 .new-tag-form button {
   min-width: 68px;
   padding: 0 11px;
@@ -1125,8 +1245,7 @@ textarea:focus-visible {
   font-size: 12px;
 }
 
-.form-actions button[type="submit"],
-.detail-form button[type="submit"] {
+.detail-footer .form-actions button[type="submit"] {
   border-color: #1769d2;
   background: #1769d2;
   color: #ffffff;

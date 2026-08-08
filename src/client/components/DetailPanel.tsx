@@ -1,4 +1,4 @@
-import { Copy, Star, X } from 'lucide-react';
+import { Copy, Plus, Star, X } from 'lucide-react';
 import {
   useEffect,
   useRef,
@@ -78,10 +78,13 @@ export const DetailPanel = ({
 }: DetailPanelProps) => {
   const panelRef = useRef<HTMLElement>(null);
   const closeRef = useRef<HTMLButtonElement>(null);
+  const tagEditorRef = useRef<HTMLDivElement>(null);
+  const addTagButtonRef = useRef<HTMLButtonElement>(null);
   const [tagIds, setTagIds] = useState(() =>
     canonicalizeTagIds(tags, skill.tagIds),
   );
   const [tagQuery, setTagQuery] = useState('');
+  const [tagMenuOpen, setTagMenuOpen] = useState(false);
   const [note, setNote] = useState(skill.note);
   const [copyState, setCopyState] = useState<'idle' | 'success' | 'error'>(
     'idle',
@@ -115,6 +118,7 @@ export const DetailPanel = ({
 
   useEffect(() => {
     setTagQuery('');
+    setTagMenuOpen(false);
   }, [skill.id]);
 
   useEffect(() => {
@@ -125,27 +129,36 @@ export const DetailPanel = ({
   const dirty = !equalTagIds(tagIds, originalTagIds) || note !== skill.note;
   const noteTooLong = note.length > MAX_NOTE_LENGTH;
   const normalizedTagQuery = normalizeTagSearch(tagQuery);
-  const visibleTags = tags.filter((tag) =>
+  const selectedTags = tags.filter((tag) => tagIds.includes(tag.id));
+  const unselectedTags = tags.filter((tag) => !tagIds.includes(tag.id));
+  const availableTags = unselectedTags.filter((tag) =>
     normalizeTagSearch(tag.name).includes(normalizedTagQuery),
   );
+
+  useEffect(() => {
+    if (!tagMenuOpen) return;
+    const closeOnOutsidePointer = (event: PointerEvent): void => {
+      if (
+        event.target instanceof Node
+        && !tagEditorRef.current?.contains(event.target)
+      ) {
+        setTagMenuOpen(false);
+      }
+    };
+    document.addEventListener('pointerdown', closeOnOutsidePointer);
+    return () => document.removeEventListener('pointerdown', closeOnOutsidePointer);
+  }, [tagMenuOpen]);
+
   useEffect(() => {
     onDirtyChange(dirty);
     return () => onDirtyChange(false);
   }, [dirty, onDirtyChange]);
 
-  const reset = (): void => {
-    setTagIds(originalTagIds);
-    setNote(skill.note);
+  const removeTag = (tagId: string): void => {
+    setTagIds((current) => current.filter((id) => id !== tagId));
   };
-  const toggleTag = (tagId: string): void => {
-    setTagIds((current) =>
-      canonicalizeTagIds(
-        tags,
-        current.includes(tagId)
-          ? current.filter((id) => id !== tagId)
-          : [...current, tagId],
-      ),
-    );
+  const addTag = (tagId: string): void => {
+    setTagIds((current) => canonicalizeTagIds(tags, [...current, tagId]));
   };
   const copyPrompt = async (): Promise<void> => {
     const generation = copyGeneration.current + 1;
@@ -170,6 +183,13 @@ export const DetailPanel = ({
     }
   };
   const trapFocus = (event: KeyboardEvent<HTMLElement>): void => {
+    if (event.key === 'Escape' && tagMenuOpen) {
+      event.preventDefault();
+      event.stopPropagation();
+      setTagMenuOpen(false);
+      addTagButtonRef.current?.focus();
+      return;
+    }
     if (!modal || event.key !== 'Tab') return;
     const focusable = [
       ...(panelRef.current?.querySelectorAll<HTMLElement>(
@@ -198,10 +218,7 @@ export const DetailPanel = ({
       onKeyDown={trapFocus}
     >
       <header className="detail-header">
-        <div>
-          <h2>{skill.title}</h2>
-          <p className="canonical-name">{skill.canonicalName}</p>
-        </div>
+        <h2 title={skill.title}>{skill.title}</h2>
         <button
           ref={closeRef}
           className="icon-button detail-close"
@@ -213,8 +230,182 @@ export const DetailPanel = ({
           <X aria-hidden="true" size={18} />
         </button>
       </header>
-      <p className="detail-description">{skill.description}</p>
-      <div className="detail-actions">
+      <div className="detail-scroll-region">
+        <section className="detail-identity" aria-label="基本信息">
+          <p className="canonical-name">{skill.canonicalName}</p>
+          <p className="detail-description">{skill.description}</p>
+          {error.length > 0 && (
+            <p className="detail-error" role="alert">
+              {error}
+            </p>
+          )}
+        </section>
+        <section className="detail-section" aria-labelledby="detail-sources-title">
+          <h3 id="detail-sources-title">来源</h3>
+          {skill.sources.map((source) => {
+            const health = sourceHealth(source);
+            return (
+              <div
+                className="source-detail"
+                key={`${source.kind}:${source.path}`}
+              >
+                <span className={`source-badge source-${source.kind}`}>
+                  {SOURCE_LABELS[source.kind]}
+                </span>
+                <span className={`health-badge ${health.className}`}>
+                  {health.label}
+                </span>
+                <code>{source.path}</code>
+                {source.warnings.map((warning) => (
+                  <p className="warning-text" key={warning}>
+                    {warning}
+                  </p>
+                ))}
+              </div>
+            );
+          })}
+          {skill.warnings.map((warning) => (
+            <p className="warning-text" key={warning}>
+              {warning}
+            </p>
+          ))}
+        </section>
+        <section className="detail-section" aria-labelledby="detail-prompt-title">
+          <div className="section-heading">
+            <h3 id="detail-prompt-title">提示词</h3>
+            <span className="prompt-kind-badge">
+              {skill.prompt.generated ? '自动生成' : '作者编写'}
+            </span>
+            <button
+              className="icon-button"
+              type="button"
+              aria-label="复制提示词"
+              title="复制提示词"
+              onClick={() => void copyPrompt()}
+            >
+              <Copy aria-hidden="true" size={16} />
+            </button>
+          </div>
+          <p className="copy-status" role="status" aria-live="polite">
+            {copyState === 'success'
+              ? '提示词已复制'
+              : copyState === 'error'
+                ? '无法复制，请选择下方提示词后手动复制。'
+                : ''}
+          </p>
+          <pre
+            className={`full-prompt${copyState === 'error' ? ' copy-fallback' : ''}`}
+            tabIndex={copyState === 'error' ? 0 : undefined}
+          >
+            {skill.prompt.text}
+          </pre>
+        </section>
+        <form
+          id="detail-edit-form"
+          className="detail-form"
+          onSubmit={(event) => {
+            event.preventDefault();
+            if (!dirty || noteTooLong || savePending || writeBlocked) return;
+            void onSave({ tagIds: canonicalizeTagIds(tags, tagIds), note });
+          }}
+        >
+          <section className="detail-section detail-edit-section" aria-labelledby="detail-edit-title">
+            <h3 id="detail-edit-title">编辑信息</h3>
+            <div className="detail-form-fields">
+              <div className="detail-tag-picker" ref={tagEditorRef}>
+                <span className="detail-field-label">标签</span>
+                <div className="detail-tag-chips" role="group" aria-label="已选标签">
+                  {selectedTags.map((tag) => (
+                    <span className="detail-tag-chip" key={tag.id}>
+                      <span>{tag.name}</span>
+                      <button
+                        type="button"
+                        aria-label={`移除标签 ${tag.name}`}
+                        disabled={savePending || writeBlocked}
+                        onClick={() => removeTag(tag.id)}
+                      >
+                        <X aria-hidden="true" size={12} />
+                      </button>
+                    </span>
+                  ))}
+                  <button
+                    ref={addTagButtonRef}
+                    className="detail-tag-add"
+                    type="button"
+                    aria-label="添加标签"
+                    aria-expanded={tagMenuOpen}
+                    aria-controls="detail-tag-menu"
+                    disabled={savePending || writeBlocked}
+                    onClick={() => setTagMenuOpen((open) => !open)}
+                  >
+                    <Plus aria-hidden="true" size={13} />
+                    添加标签
+                  </button>
+                </div>
+                {tagMenuOpen && (
+                  <div
+                    id="detail-tag-menu"
+                    className="detail-tag-menu"
+                    role="group"
+                    aria-label="添加标签菜单"
+                  >
+                    <label className="detail-tag-search">
+                      <span className="sr-only">搜索未选标签</span>
+                      <input
+                        type="search"
+                        aria-label="搜索未选标签"
+                        placeholder="搜索未选标签"
+                        value={tagQuery}
+                        disabled={savePending || writeBlocked}
+                        onChange={(event) => setTagQuery(event.target.value)}
+                      />
+                    </label>
+                    <div className="detail-tag-options">
+                      {availableTags.map((tag) => (
+                        <button
+                          className="detail-tag-option"
+                          type="button"
+                          key={tag.id}
+                          aria-label={`添加标签 ${tag.name}`}
+                          disabled={savePending || writeBlocked}
+                          onClick={() => addTag(tag.id)}
+                        >
+                          {tag.name}
+                        </button>
+                      ))}
+                      {availableTags.length === 0 && (
+                        <p className="detail-tag-empty" role="status">
+                          {tags.length === 0
+                            ? '还没有标签'
+                            : unselectedTags.length === 0
+                              ? '所有标签均已添加'
+                              : '没有匹配的标签'}
+                        </p>
+                      )}
+                    </div>
+                  </div>
+                )}
+              </div>
+              <label>
+                <span>备注</span>
+                <textarea
+                  aria-label="备注"
+                  value={note}
+                  maxLength={MAX_NOTE_LENGTH}
+                  disabled={savePending || writeBlocked}
+                  onChange={(event) => setNote(event.target.value)}
+                />
+              </label>
+              {noteTooLong && (
+                <p className="detail-error" role="alert">
+                  备注不能超过 10000 个字符。
+                </p>
+              )}
+            </div>
+          </section>
+        </form>
+      </div>
+      <footer className="detail-footer">
         <button
           className="favorite-button"
           type="button"
@@ -230,145 +421,19 @@ export const DetailPanel = ({
           />
           {skill.favorite ? '已收藏' : '收藏'}
         </button>
-      </div>
-      {error.length > 0 && (
-        <p className="detail-error" role="alert">
-          {error}
-        </p>
-      )}
-      <section className="detail-section" aria-labelledby="detail-sources-title">
-        <h3 id="detail-sources-title">来源</h3>
-        {skill.sources.map((source) => {
-          const health = sourceHealth(source);
-          return (
-            <div
-              className="source-detail"
-              key={`${source.kind}:${source.path}`}
-            >
-              <span className={`source-badge source-${source.kind}`}>
-                {SOURCE_LABELS[source.kind]}
-              </span>
-              <span className={`health-badge ${health.className}`}>
-                {health.label}
-              </span>
-              <code>{source.path}</code>
-              {source.warnings.map((warning) => (
-                <p className="warning-text" key={warning}>
-                  {warning}
-                </p>
-              ))}
-            </div>
-          );
-        })}
-        {skill.warnings.map((warning) => (
-          <p className="warning-text" key={warning}>
-            {warning}
-          </p>
-        ))}
-      </section>
-      <section className="detail-section" aria-labelledby="detail-prompt-title">
-        <div className="section-heading">
-          <h3 id="detail-prompt-title">提示词</h3>
-          <span className="prompt-kind-badge">
-            {skill.prompt.generated ? '自动生成' : '作者编写'}
-          </span>
-          <button
-            className="icon-button"
-            type="button"
-            aria-label="复制提示词"
-            title="复制提示词"
-            onClick={() => void copyPrompt()}
-          >
-            <Copy aria-hidden="true" size={16} />
-          </button>
-        </div>
-        <p className="copy-status" role="status" aria-live="polite">
-          {copyState === 'success'
-            ? '提示词已复制'
-            : copyState === 'error'
-              ? '无法复制，请选择下方提示词后手动复制。'
-              : ''}
-        </p>
-        <pre
-          className={`full-prompt${copyState === 'error' ? ' copy-fallback' : ''}`}
-          tabIndex={copyState === 'error' ? 0 : undefined}
-        >
-          {skill.prompt.text}
-        </pre>
-      </section>
-      <form
-        className="detail-form"
-        onSubmit={(event) => {
-          event.preventDefault();
-          if (!dirty || noteTooLong || savePending || writeBlocked) return;
-          void onSave({ tagIds: canonicalizeTagIds(tags, tagIds), note });
-        }}
-      >
-        <div className="detail-tag-picker">
-          <label className="detail-tag-search">
-            <span>标签</span>
-            <input
-              type="search"
-              aria-label="搜索标签"
-              value={tagQuery}
-              disabled={savePending || writeBlocked}
-              onChange={(event) => setTagQuery(event.target.value)}
-            />
-          </label>
-          <div
-            className="detail-tag-list"
-            role="group"
-            aria-label="选择标签"
-          >
-            {visibleTags.map((tag) => (
-              <label className="detail-tag-option" key={tag.id}>
-                <input
-                  type="checkbox"
-                  checked={tagIds.includes(tag.id)}
-                  disabled={savePending || writeBlocked}
-                  onChange={() => toggleTag(tag.id)}
-                />
-                <span>{tag.name}</span>
-              </label>
-            ))}
-            {visibleTags.length === 0 && (
-              <p className="detail-tag-empty" role="status">
-                {tags.length === 0 ? '还没有标签' : '没有匹配的标签'}
-              </p>
-            )}
-          </div>
-        </div>
-        <label>
-          <span>备注</span>
-          <textarea
-            aria-label="备注"
-            value={note}
-            maxLength={MAX_NOTE_LENGTH}
-            disabled={savePending || writeBlocked}
-            onChange={(event) => setNote(event.target.value)}
-          />
-        </label>
-        {noteTooLong && (
-          <p className="detail-error" role="alert">
-            备注不能超过 10000 个字符。
-          </p>
-        )}
         <div className="form-actions">
-          <button
-            type="button"
-            disabled={!dirty || savePending || writeBlocked}
-            onClick={reset}
-          >
-            取消
+          <button type="button" onClick={onClose}>
+            关闭
           </button>
           <button
             type="submit"
+            form="detail-edit-form"
             disabled={!dirty || savePending || writeBlocked || noteTooLong}
           >
             保存
           </button>
         </div>
-      </form>
+      </footer>
     </aside>
   );
 };
