@@ -935,16 +935,30 @@ test.describe.serial('Skill Manager real browser workflow', () => {
 
     await page.getByRole('button', { name: '标签样式' }).click();
     const chipLayout = await page.evaluate(() => {
+      const bounds = (element: Element) => {
+        const box = element.getBoundingClientRect();
+        return {
+          bottom: box.bottom,
+          left: box.left,
+          right: box.right,
+          top: box.top,
+        };
+      };
       const chips = [
         ...document.querySelectorAll<HTMLElement>('.tag-filter-chip'),
       ];
+      const sidebar = document.querySelector<HTMLElement>('.sidebar')!;
+      const chipList = document.querySelector<HTMLElement>('.tag-chip-list')!;
       const controls = document
         .querySelector<HTMLElement>('.tag-display-controls')!
         .getBoundingClientRect();
-      const region = document
-        .querySelector<HTMLElement>('.tag-scroll-region')!
-        .getBoundingClientRect();
+      const regionElement = document.querySelector<HTMLElement>(
+        '.tag-scroll-region',
+      )!;
+      const region = regionElement.getBoundingClientRect();
       return {
+        chipList: bounds(chipList),
+        chips: chips.map(bounds),
         clientWidth: document.documentElement.clientWidth,
         distinctRows: new Set(
           chips.map((chip) => Math.round(chip.getBoundingClientRect().y)),
@@ -954,19 +968,34 @@ test.describe.serial('Skill Manager real browser workflow', () => {
           controls.right > region.left &&
           controls.top < region.bottom &&
           controls.bottom > region.top,
+        region: bounds(regionElement),
         scrollWidth: document.documentElement.scrollWidth,
+        sidebar: bounds(sidebar),
       };
     });
-    expect(chipLayout.distinctRows).toBeGreaterThanOrEqual(2);
-    expect(chipLayout.scrollWidth).toBeLessThanOrEqual(chipLayout.clientWidth);
-    expect(chipLayout.controlsOverlapRegion).toBe(false);
-    await expectNoOverlap(
-      page.locator('.sidebar'),
-      page.locator('.inventory-pane'),
-    );
     await screenshotAndExpectPixels(
       page,
       'skill-manager-mobile-390x844-chips.png',
+    );
+    const expectWithinViewport = (box: (typeof chipLayout.chips)[number]) => {
+      expect(box.left).toBeGreaterThanOrEqual(0);
+      expect(box.top).toBeGreaterThanOrEqual(0);
+      expect(box.right).toBeLessThanOrEqual(viewport.width);
+      expect(box.bottom).toBeLessThanOrEqual(viewport.height);
+    };
+    expect(chipLayout.distinctRows).toBeGreaterThanOrEqual(2);
+    expect(chipLayout.scrollWidth).toBeLessThanOrEqual(chipLayout.clientWidth);
+    expect(chipLayout.controlsOverlapRegion).toBe(false);
+    expectWithinViewport(chipLayout.chipList);
+    expectWithinViewport(chipLayout.region);
+    for (const chip of chipLayout.chips) {
+      expect(chip.left).toBeGreaterThanOrEqual(chipLayout.sidebar.left);
+      expect(chip.right).toBeLessThanOrEqual(chipLayout.sidebar.right);
+      expectWithinViewport(chip);
+    }
+    await expectNoOverlap(
+      page.locator('.sidebar'),
+      page.locator('.inventory-pane'),
     );
     const inventoryBeforeResponse = await page.request.get('/api/inventory');
     expect(inventoryBeforeResponse.ok()).toBe(true);

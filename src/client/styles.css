@@ -1315,6 +1315,11 @@ textarea:focus-visible {
     overscroll-behavior-x: contain;
   }
 
+  .sidebar nav:has(.tag-chip-list) {
+    flex-wrap: wrap;
+    overflow-x: hidden;
+  }
+
   .sidebar-section {
     display: flex;
     flex: 0 0 auto;
@@ -1374,10 +1379,19 @@ textarea:focus-visible {
 
   .tag-nav:has(.tag-chip-list) {
     display: grid;
-    grid-template-columns: auto minmax(0, 1fr);
+    flex: 1 0 100%;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto auto;
     width: calc(100vw - 24px);
     max-width: calc(100vw - 24px);
+    padding-right: 0;
+    border-right: 0;
     overflow: hidden;
+  }
+
+  .tag-nav:has(.tag-chip-list) .tag-section-header,
+  .tag-nav:has(.tag-chip-list) .tag-scroll-region {
+    width: 100%;
   }
 
   .tag-nav:has(.tag-chip-list) .tag-scroll-region {
