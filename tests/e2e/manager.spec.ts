@@ -7,6 +7,7 @@ import {
   snapshotSkillSourceFiles,
   type SourceFileSnapshot,
 } from '../../scripts/smoke-scan.js';
+import type { InventoryResponse } from '../../src/shared/types.js';
 import {
   E2E_ROOTS,
   E2E_SCREENSHOT_DIRECTORY,
@@ -15,6 +16,13 @@ import {
 const sharedTitle = 'Shared Workflow Studio';
 const longTitle =
   'Layout Verification Title With A Very Long Name That Must Truncate Without Moving Controls';
+const longCustomTag =
+  'A custom tag name long enough to verify wrapping at every narrow width';
+const mobileLongTag =
+  'Mobile custom tag with a very long name that must wrap without covering controls';
+
+const screenshot = (name: string): string =>
+  path.join(E2E_SCREENSHOT_DIRECTORY, name);
 
 const expectNonblankLayout = async (page: Page): Promise<void> => {
   const state = await page.evaluate(() => ({
@@ -77,6 +85,63 @@ const expectBoxWithin = async (
   expect(innerBox!.y + innerBox!.height).toBeLessThanOrEqual(viewport.height);
 };
 
+const skillItem = (page: Page, title: string): Locator =>
+  page
+    .locator('.skill-card, .skill-row')
+    .filter({ has: page.getByRole('button', { name: title, exact: true }) });
+
+const expectSkillFieldsDoNotOverlap = async (
+  item: Locator,
+  viewport: { width: number; height: number },
+): Promise<void> => {
+  await expectVisibleBox(item);
+  const fields = [
+    item.locator('.source-badges'),
+    item.locator('h2'),
+    item.locator('.skill-description'),
+    item.locator('.skill-tags'),
+    item.locator('.prompt-preview'),
+    item.locator('.skill-state-icons'),
+  ];
+  for (const field of fields) await expectBoxWithin(field, item, viewport);
+  for (let index = 0; index < fields.length; index += 1) {
+    for (let other = index + 1; other < fields.length; other += 1) {
+      await expectNoOverlap(fields[index]!, fields[other]!);
+    }
+  }
+};
+
+const expectMajorContainers = async (page: Page): Promise<void> => {
+  for (const locator of [
+    page.locator('.app-header'),
+    page.locator('.sidebar'),
+    page.locator('.inventory-pane'),
+    page.locator('.toolbar'),
+    page.getByTestId('inventory-results'),
+  ]) {
+    await expectVisibleBox(locator);
+  }
+  await expectNonblankLayout(page);
+};
+
+const expectStableTagRegionHeight = async (item: Locator): Promise<void> => {
+  const heights: number[] = [];
+  for (const visibleCount of [4, 1, 0]) {
+    await item.locator('.skill-tags').evaluate((element, count) => {
+      [...element.children].forEach((child, index) => {
+        (child as HTMLElement).style.display = index < count ? '' : 'none';
+      });
+    }, visibleCount);
+    heights.push((await item.boundingBox())!.height);
+  }
+  await item.locator('.skill-tags').evaluate((element) => {
+    [...element.children].forEach((child) => {
+      (child as HTMLElement).style.display = '';
+    });
+  });
+  expect(Math.max(...heights) - Math.min(...heights)).toBeLessThanOrEqual(1);
+};
+
 const expectLongListRowLayout = async (
   page: Page,
   viewport: { width: number; height: number },
@@ -84,27 +149,11 @@ const expectLongListRowLayout = async (
   await page.setViewportSize(viewport);
   const search = page.getByRole('searchbox', { name: '搜索技能' });
   await search.fill('longest-prompt-search');
-  const rowButton = page.getByRole('button', { name: longTitle, exact: true });
-  const row = page.locator('.skill-row').filter({ has: rowButton });
+  const row = skillItem(page, longTitle);
   await expect(row).toHaveCount(1);
   await row.evaluate((element) => element.scrollIntoView({ block: 'center' }));
-  await expectVisibleBox(row);
-  await expectBoxWithin(row, row, viewport);
+  await expectSkillFieldsDoNotOverlap(row, viewport);
   await expectNonblankLayout(page);
-
-  const fields = [
-    row.locator('.source-badges'),
-    row.locator('h2'),
-    row.locator('.skill-description'),
-    row.locator('.prompt-preview'),
-    row.locator('.skill-state-icons'),
-  ];
-  for (const field of fields) await expectBoxWithin(field, row, viewport);
-  for (let index = 0; index < fields.length; index += 1) {
-    for (let other = index + 1; other < fields.length; other += 1) {
-      await expectNoOverlap(fields[index]!, fields[other]!);
-    }
-  }
 
   const textLayout = await row.evaluate((element) => {
     const title = element.querySelector<HTMLElement>('h2')!;
@@ -153,14 +202,17 @@ const expectLongListRowLayout = async (
   });
 };
 
-const screenshot = (name: string): string =>
-  path.join(E2E_SCREENSHOT_DIRECTORY, name);
+const resultButtons = (page: Page): Locator =>
+  page.getByTestId('inventory-results').locator('.skill-item-button');
 
 test.describe.serial('Skill Manager real browser workflow', () => {
   let sourceBefore: SourceFileSnapshot;
 
   test.beforeAll(async () => {
     sourceBefore = await snapshotSkillSourceFiles(E2E_ROOTS);
+    expect(sourceBefore.coverageComplete).toBe(true);
+    expect(sourceBefore.files.size).toBeGreaterThanOrEqual(6);
+    expect(sourceBefore.symlinks.size).toBe(1);
   });
 
   test.afterAll(async () => {
@@ -168,33 +220,62 @@ test.describe.serial('Skill Manager real browser workflow', () => {
     assertSourceSnapshotUnchanged(sourceBefore, sourceAfter);
   });
 
-  test('loads, filters, edits, persists, copies, and rescans real fixtures', async ({
+  test('loads automatic tags and filters by source, status, search, and AND tag selection', async ({
     page,
   }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto('/');
 
     await expect(page.getByRole('heading', { name: '技能管理器' })).toBeVisible();
-    await expect(page.getByTestId('inventory-results').getByRole('button')).toHaveCount(4);
-    await expectNonblankLayout(page);
+    await expect(resultButtons(page)).toHaveCount(4);
+    await expectMajorContainers(page);
+    await expectNoOverlap(
+      page.getByRole('navigation', { name: '技能库' }),
+      page.getByRole('region', { name: '技能清单' }),
+    );
 
-    const inventory = page.getByRole('region', { name: '技能清单' });
-    const sidebar = page.getByRole('navigation', { name: '技能库' });
-    await expectVisibleBox(inventory);
-    await expectVisibleBox(sidebar);
-    await expectNoOverlap(inventory, sidebar);
+    const inventoryResponse = await page.request.get('/api/inventory');
+    expect(inventoryResponse.ok()).toBe(true);
+    const inventory = (await inventoryResponse.json()) as InventoryResponse;
+    expect(inventory.tags.length).toBeGreaterThanOrEqual(20);
+    expect(inventory.tags.length).toBeLessThanOrEqual(30);
+    expect(inventory.skills).toHaveLength(4);
+    for (const skill of inventory.skills) {
+      expect(skill.tagIds.length).toBeGreaterThanOrEqual(2);
+      expect(skill.tagIds.length).toBeLessThanOrEqual(4);
+      expect(
+        skill.tagIds.every((id) => inventory.tags.some((tag) => tag.id === id)),
+      ).toBe(true);
+    }
 
-    const sourceFilter = page.getByRole('combobox', { name: '工具栏来源筛选' });
+    const sharedCard = skillItem(page, sharedTitle);
+    await expect(sharedCard.locator('.tag-badge')).toHaveCount(3);
+    await expect(sharedCard.locator('.tag-overflow')).toHaveText('+1');
+    await expectSkillFieldsDoNotOverlap(sharedCard, {
+      width: 1440,
+      height: 900,
+    });
+    await expectStableTagRegionHeight(sharedCard);
+    await page.screenshot({
+      path: screenshot('skill-manager-desktop-1440x900-grid.png'),
+      fullPage: false,
+    });
+
+    const sourceFilter = page.getByRole('combobox', {
+      name: '工具栏来源筛选',
+    });
     await sourceFilter.selectOption('codex');
-    await expect(page.getByTestId('inventory-results').getByRole('button')).toHaveCount(3);
+    await expect(resultButtons(page)).toHaveCount(3);
     await sourceFilter.selectOption('all');
+    await expect(resultButtons(page)).toHaveCount(4);
 
-    const healthFilter = page.getByRole('combobox', { name: '工具栏状态筛选' });
+    const healthFilter = page.getByRole('combobox', {
+      name: '工具栏状态筛选',
+    });
     await healthFilter.selectOption('warning');
-    await expect(page.getByTestId('inventory-results').getByRole('button')).toHaveCount(2);
+    await expect(resultButtons(page)).toHaveCount(2);
     await expect(page.getByRole('button', { name: 'malformed-warning' })).toBeVisible();
     await expect(page.getByRole('button', { name: 'generated-helper' })).toBeVisible();
-    await expect(page.getByRole('button', { name: sharedTitle })).toHaveCount(0);
     await healthFilter.selectOption('all');
 
     const search = page.getByRole('searchbox', { name: '搜索技能' });
@@ -203,75 +284,123 @@ test.describe.serial('Skill Manager real browser workflow', () => {
       sharedTitle,
       'nebula-description',
       'orchestrate-nebula',
+      '用户研究',
     ]) {
       await search.fill(query);
       await expect(page.getByRole('button', { name: sharedTitle })).toBeVisible();
-      await expect(page.getByTestId('inventory-results').getByRole('button')).toHaveCount(1);
+      await expect(resultButtons(page)).toHaveCount(1);
     }
     await search.fill('');
 
-    const gridButton = page.getByRole('button', { name: '网格视图' });
+    const userResearch = page.getByRole('button', { name: /用户研究，1 项/ });
+    await userResearch.click();
+    await expect(userResearch).toHaveAttribute('aria-current', 'page');
+    await expect(userResearch).toHaveAttribute('aria-pressed', 'true');
+    await expect(resultButtons(page)).toHaveCount(1);
+    await userResearch.click();
+    await expect(userResearch).not.toHaveAttribute('aria-current', 'page');
+    await expect(resultButtons(page)).toHaveCount(4);
+
+    const automationCount = inventory.skills.filter((skill) =>
+      skill.tagIds.includes('builtin:automation'),
+    ).length;
+    expect(automationCount).toBeGreaterThan(1);
+    const automation = page.getByRole('button', {
+      name: `自动化，${automationCount} 项`,
+    });
+    await automation.click();
+    const projectToggle = page.getByRole('checkbox', {
+      name: '加入组合筛选 项目协作',
+    });
+    await projectToggle.click();
+    await expect(
+      page.getByRole('checkbox', { name: '移出组合筛选 项目协作' }),
+    ).toBeChecked();
+    await expect(resultButtons(page)).toHaveCount(1);
+    await expect(page.getByRole('button', { name: 'malformed-warning' })).toBeVisible();
+    await page
+      .getByRole('checkbox', { name: '移出组合筛选 项目协作' })
+      .click();
+    await expect(resultButtons(page)).toHaveCount(automationCount);
+    await automation.click();
+
     const listButton = page.getByRole('button', { name: '列表视图' });
     await listButton.click();
     await expect(listButton).toHaveAttribute('aria-pressed', 'true');
     await expect(page.getByTestId('inventory-results')).toHaveClass(/skill-list/);
-    await gridButton.click();
-    await expect(gridButton).toHaveAttribute('aria-pressed', 'true');
+    const sharedRow = skillItem(page, sharedTitle);
+    await expect(sharedRow.locator('.tag-badge')).toHaveCount(3);
+    await expect(sharedRow.locator('.tag-overflow')).toHaveText('+1');
+    await expectStableTagRegionHeight(sharedRow);
+    await page.getByRole('button', { name: '网格视图' }).click();
+    await expect(page.getByRole('button', { name: '网格视图' })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    );
+  });
+
+  test('edits multiple tags, manages custom tags, persists state, copies, and rescans without restoring a removed automatic tag', async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto('/');
 
     await page.getByRole('button', { name: sharedTitle }).click();
-    const detail = page.getByLabel(`${sharedTitle} 详情`);
+    let detail = page.getByLabel(`${sharedTitle} 详情`);
     await expect(detail).toBeVisible();
     await expect(detail).not.toHaveAttribute('role', 'dialog');
     await expect(detail.getByText('shared-workflow', { exact: true })).toBeVisible();
     await expect(detail.getByText('作者编写', { exact: true })).toBeVisible();
-    await expectNoOverlap(inventory, detail);
+    await expectNoOverlap(page.getByRole('region', { name: '技能清单' }), detail);
 
-    const favorite = detail.getByRole('button', { name: `收藏 ${sharedTitle}` });
-    await favorite.click();
-    const persistedFavorite = detail.getByRole('button', {
-      name: `取消收藏 ${sharedTitle}`,
-    });
-    await expect(persistedFavorite).toHaveAttribute('aria-pressed', 'true');
-    await expect(persistedFavorite).toBeEnabled();
+    await detail.getByRole('button', { name: `收藏 ${sharedTitle}` }).click();
+    await expect(
+      detail.getByRole('button', { name: `取消收藏 ${sharedTitle}` }),
+    ).toHaveAttribute('aria-pressed', 'true');
 
-    const categoryOpener = page.getByRole('button', { name: '管理分类' });
-    await categoryOpener.click();
-    const categoryDialog = page.getByRole('dialog', { name: '管理分类' });
-    await expect(categoryDialog).toBeVisible();
-    await expect(page.getByRole('button', { name: '关闭分类管理' })).toBeFocused();
+    const tagOpener = page.getByRole('button', { name: '管理标签' });
+    await tagOpener.click();
+    let tagDialog = page.getByRole('dialog', { name: '管理标签' });
+    await expect(tagDialog).toBeVisible();
+    await expect(page.getByRole('button', { name: '关闭标签管理' })).toBeFocused();
 
-    const newCategory = categoryDialog.getByRole('textbox', { name: '新分类名称' });
-    const longCategory = 'A category name long enough to verify wrapping at narrow widths';
-    await newCategory.fill(longCategory);
-    await categoryDialog.getByRole('button', { name: '新建分类' }).click();
-    await expect(categoryDialog.getByText(longCategory, { exact: true })).toBeVisible();
-    await newCategory.fill('Temporary');
-    await categoryDialog.getByRole('button', { name: '新建分类' }).click();
+    const newTag = tagDialog.getByRole('textbox', { name: '新标签名称' });
+    await newTag.fill(longCustomTag);
+    await tagDialog.getByRole('button', { name: '新建标签' }).click();
+    await expect(tagDialog.getByText(longCustomTag, { exact: true })).toBeVisible();
+    await newTag.fill('Temporary');
+    await tagDialog.getByRole('button', { name: '新建标签' }).click();
 
-    await categoryDialog.getByRole('button', { name: `编辑 ${longCategory}` }).click();
-    const renameInput = categoryDialog.getByRole('textbox', {
-      name: `分类名称 ${longCategory}`,
+    await tagDialog.getByRole('button', { name: `编辑 ${longCustomTag}` }).click();
+    const renameInput = tagDialog.getByRole('textbox', {
+      name: `标签名称 ${longCustomTag}`,
     });
     await renameInput.fill('Research');
     await renameInput.locator('..').getByRole('button', { name: '保存' }).click();
-    await expect(categoryDialog.getByText('Research', { exact: true })).toBeVisible();
+    await expect(tagDialog.getByText('Research', { exact: true })).toBeVisible();
 
-    await categoryDialog.getByRole('button', { name: '上移 Temporary' }).click();
-    await expect(categoryDialog.locator('.category-name')).toHaveText([
-      'Temporary',
-      'Research',
-    ]);
-    await categoryDialog.getByRole('button', { name: '删除 Temporary' }).click();
-    await expect(categoryDialog.getByText(/删除“Temporary”后/)).toBeVisible();
-    await categoryDialog.getByRole('button', { name: '确认删除 Temporary' }).click();
-    await expect(categoryDialog.getByText('Temporary', { exact: true })).toHaveCount(0);
-    await categoryDialog.getByRole('button', { name: '关闭分类管理' }).click();
-    await expect(categoryOpener).toBeFocused();
+    await tagDialog.getByRole('button', { name: '上移 Temporary' }).click();
+    await expect(tagDialog.locator('.tag-name').nth(-2)).toHaveText('Temporary');
+    await expect(tagDialog.locator('.tag-name').last()).toHaveText('Research');
+    await tagDialog.getByRole('button', { name: '关闭标签管理' }).click();
+    await expect(tagOpener).toBeFocused();
 
-    const category = detail.getByRole('combobox', { name: '分类' });
+    detail = page.getByLabel(`${sharedTitle} 详情`);
+    const tagSearch = detail.getByRole('searchbox', { name: '搜索标签' });
+    const tagChoices = detail.getByRole('group', { name: '选择标签' });
+    await tagSearch.fill('Research');
+    await tagChoices.getByRole('checkbox', { name: 'Research' }).check();
+    await tagSearch.fill('Temporary');
+    await tagChoices.getByRole('checkbox', { name: 'Temporary' }).check();
+    await tagSearch.fill('Codex');
+    await expect(tagChoices.getByRole('checkbox', { name: 'Codex' })).toBeChecked();
+    await tagChoices.getByRole('checkbox', { name: 'Codex' }).uncheck();
+    await tagSearch.fill('tag-that-does-not-exist');
+    await expect(tagChoices.getByRole('status')).toHaveText('没有匹配的标签');
+    await tagSearch.fill('');
+
     const note = detail.getByRole('textbox', { name: '备注' });
     const save = detail.getByRole('button', { name: '保存' });
-    await category.selectOption({ label: 'Research' });
     await note.fill('private-signal note persisted through reload');
     await expect(save).toBeEnabled();
     await expect(page.getByRole('button', { name: '重新扫描' })).toBeDisabled();
@@ -288,126 +417,209 @@ test.describe.serial('Skill Manager real browser workflow', () => {
       'orchestrate-nebula with the authored shared workflow prompt.',
     );
 
+    await page.getByRole('button', { name: '列表视图' }).click();
+    await expectSkillFieldsDoNotOverlap(skillItem(page, sharedTitle), {
+      width: 1440,
+      height: 900,
+    });
+    await detail.evaluate((element) => {
+      element.scrollTop = 0;
+    });
+    await page.screenshot({
+      path: screenshot('skill-manager-desktop-1440x900-list-detail.png'),
+      fullPage: false,
+    });
+
     await page.reload();
+    const search = page.getByRole('searchbox', { name: '搜索技能' });
     await search.fill('private-signal');
     await expect(page.getByRole('button', { name: sharedTitle })).toBeVisible();
     await page.getByRole('button', { name: sharedTitle }).click();
-    const reloadedDetail = page.getByLabel(`${sharedTitle} 详情`);
-    await expect(
-      reloadedDetail
-        .getByRole('combobox', { name: '分类' })
-        .locator('option:checked'),
-    ).toHaveText('Research');
-    await expect(reloadedDetail.getByRole('textbox', { name: '备注' })).toHaveValue(
+    detail = page.getByLabel(`${sharedTitle} 详情`);
+    await expect(detail.getByRole('textbox', { name: '备注' })).toHaveValue(
       'private-signal note persisted through reload',
     );
     await expect(
-      reloadedDetail.getByRole('button', { name: `取消收藏 ${sharedTitle}` }),
+      detail.getByRole('button', { name: `取消收藏 ${sharedTitle}` }),
     ).toHaveAttribute('aria-pressed', 'true');
+    await expect(
+      detail.getByRole('group', { name: '选择标签' }).getByRole('checkbox', {
+        name: 'Research',
+      }),
+    ).toBeChecked();
+    await expect(
+      detail.getByRole('group', { name: '选择标签' }).getByRole('checkbox', {
+        name: '产品设计',
+      }),
+    ).toBeChecked();
+    await expect(
+      detail.getByRole('group', { name: '选择标签' }).getByRole('checkbox', {
+        name: 'Temporary',
+      }),
+    ).toBeChecked();
+    await expect(
+      detail.getByRole('group', { name: '选择标签' }).getByRole('checkbox', {
+        name: 'Codex',
+      }),
+    ).not.toBeChecked();
 
-    await reloadedDetail.getByRole('button', { name: '关闭详情' }).click();
+    await detail.getByRole('button', { name: '关闭详情' }).click();
     await search.fill('');
-    await page.getByRole('button', { name: /Research，1 项/ }).click();
-    await expect(page.getByTestId('inventory-results').getByRole('button')).toHaveCount(1);
-    await page.getByRole('button', { name: /收藏，1 项/ }).click();
-    await expect(page.getByTestId('inventory-results').getByRole('button')).toHaveCount(1);
-    await page.getByRole('button', { name: /全部技能，4 项/ }).click();
+    await tagOpener.click();
+    tagDialog = page.getByRole('dialog', { name: '管理标签' });
+    await tagDialog.getByRole('button', { name: '删除 Temporary' }).click();
+    await expect(tagDialog.getByText('删除“Temporary”后，1 个技能将移除此标签。')).toBeVisible();
+    await tagDialog.getByRole('button', { name: '确认删除 Temporary' }).click();
+    await expect(tagDialog.getByText('Temporary', { exact: true })).toHaveCount(0);
+    await tagDialog.getByRole('button', { name: '关闭标签管理' }).click();
+    await expect(tagOpener).toBeFocused();
 
+    await search.fill('private-signal');
+    await page.getByRole('button', { name: sharedTitle }).click();
+    detail = page.getByLabel(`${sharedTitle} 详情`);
+    await expect(detail.getByRole('textbox', { name: '备注' })).toHaveValue(
+      'private-signal note persisted through reload',
+    );
+    await expect(
+      detail.getByRole('button', { name: `取消收藏 ${sharedTitle}` }),
+    ).toHaveAttribute('aria-pressed', 'true');
+    await expect(
+      detail.getByRole('group', { name: '选择标签' }).getByRole('checkbox', {
+        name: 'Research',
+      }),
+    ).toBeChecked();
+    await expect(
+      detail.getByRole('group', { name: '选择标签' }).getByRole('checkbox', {
+        name: '产品设计',
+      }),
+    ).toBeChecked();
+    await expect(
+      detail.getByRole('group', { name: '选择标签' }).getByRole('checkbox', {
+        name: 'Temporary',
+      }),
+    ).toHaveCount(0);
+
+    await detail.getByRole('button', { name: '关闭详情' }).click();
+    await search.fill('');
     await page.getByRole('button', { name: '重新扫描' }).click();
     await expect(page.getByText('扫描完成，共 4 个技能')).toBeVisible();
     await page.getByRole('button', { name: sharedTitle }).click();
+    detail = page.getByLabel(`${sharedTitle} 详情`);
+    await expect(
+      detail.getByRole('group', { name: '选择标签' }).getByRole('checkbox', {
+        name: 'Codex',
+      }),
+    ).not.toBeChecked();
+    await expect(
+      detail.getByRole('group', { name: '选择标签' }).getByRole('checkbox', {
+        name: 'Research',
+      }),
+    ).toBeChecked();
+    await detail.getByRole('button', { name: '关闭详情' }).click();
+
+    await page.getByRole('button', { name: /扫描提示，2 项/ }).click();
+    const scanDetails = page.locator('.scan-notice-details');
+    await expect(
+      scanDetails.getByText(/已安全跳过 1 个指向其他目录的快捷链接/),
+    ).toBeVisible();
+    await expect(scanDetails.getByText(/malformed-warning/)).toBeVisible();
     await expectNonblankLayout(page);
-    await page.screenshot({
-      path: screenshot('skill-manager-desktop-1440x900.png'),
-      fullPage: false,
-    });
   });
 
-  test('keeps list placement stable across the 950/949 detail transition', async ({
+  test('keeps list fields and tag cells separated at every detail breakpoint', async ({
     page,
   }) => {
     await page.setViewportSize({ width: 1100, height: 900 });
     await page.goto('/');
     await page.getByRole('button', { name: '列表视图' }).click();
-    await expect(page.getByRole('button', { name: '列表视图' })).toHaveAttribute(
-      'aria-pressed',
-      'true',
-    );
     await expectLongListRowLayout(page, { width: 1100, height: 900 });
     await expectLongListRowLayout(page, { width: 641, height: 900 });
 
-    await page.setViewportSize({ width: 950, height: 900 });
-    await page.getByRole('searchbox', { name: '搜索技能' }).fill('');
-    const firstRow = page.locator('.skill-row').first();
-    await expectVisibleBox(firstRow);
-
-    const rowCells = [
-      firstRow.locator('.source-badges'),
-      firstRow.locator('h2'),
-      firstRow.locator('.skill-description'),
-      firstRow.locator('.skill-state-icons'),
-    ];
-    for (let index = 0; index < rowCells.length; index += 1) {
-      for (let other = index + 1; other < rowCells.length; other += 1) {
-        await expectNoOverlap(rowCells[index]!, rowCells[other]!);
+    for (const viewport of [
+      { width: 1100, height: 900 },
+      { width: 950, height: 900 },
+      { width: 949, height: 900 },
+      { width: 820, height: 900 },
+      { width: 641, height: 900 },
+    ]) {
+      await page.setViewportSize(viewport);
+      await page.getByRole('searchbox', { name: '搜索技能' }).fill(sharedTitle);
+      const row = skillItem(page, sharedTitle);
+      await row.getByRole('button', { name: sharedTitle }).click();
+      const detail = page.getByLabel(`${sharedTitle} 详情`);
+      if (viewport.width <= 949) {
+        await expect(detail).toHaveAttribute('role', 'dialog');
+        await expect(detail.getByRole('button', { name: '关闭详情' })).toBeFocused();
+      } else {
+        await expect(detail).not.toHaveAttribute('role', 'dialog');
       }
+      await expectSkillFieldsDoNotOverlap(row, viewport);
+      await expectVisibleBox(detail);
+      await expectMajorContainers(page);
+      if (viewport.width === 820) {
+        await page.screenshot({
+          path: screenshot('skill-manager-narrow-820x900-detail.png'),
+          fullPage: false,
+        });
+      }
+      await detail.getByRole('button', { name: '关闭详情' }).click();
     }
-    const promptBox = await firstRow.locator('.prompt-preview').boundingBox();
-    const titleBox = await firstRow.locator('h2').boundingBox();
-    expect(promptBox!.y).toBeGreaterThanOrEqual(titleBox!.y + titleBox!.height);
-
-    await page.getByRole('button', { name: sharedTitle }).click();
-    const detail = page.getByLabel(`${sharedTitle} 详情`);
-    await expect(detail).not.toHaveAttribute('role', 'dialog');
-    await expectNonblankLayout(page);
-
-    await page.setViewportSize({ width: 949, height: 900 });
-    await expect(detail).toHaveAttribute('role', 'dialog');
-    await expect(detail.getByRole('button', { name: '关闭详情' })).toBeFocused();
-    await page.setViewportSize({ width: 820, height: 900 });
-    await expectNonblankLayout(page);
-    await expectVisibleBox(detail);
-    await page.screenshot({
-      path: screenshot('skill-manager-narrow-820x900-detail.png'),
-      fullPage: false,
-    });
   });
 
-  test('fits category management and detail on a 390x844 mobile viewport', async ({
+  test('fits long tag management and multi-tag detail on a 390x844 mobile viewport', async ({
     page,
   }) => {
-    await page.setViewportSize({ width: 390, height: 844 });
+    const viewport = { width: 390, height: 844 };
+    await page.setViewportSize(viewport);
     await page.goto('/');
-    await page.getByRole('button', { name: '管理分类' }).click();
-    const categoryDialog = page.getByRole('dialog', { name: '管理分类' });
-    await expectVisibleBox(categoryDialog);
-    const mobileLongCategory =
-      'Mobile category with a very long name that must wrap without covering controls';
-    await categoryDialog
-      .getByRole('textbox', { name: '新分类名称' })
-      .fill(mobileLongCategory);
-    await categoryDialog.getByRole('button', { name: '新建分类' }).click();
-    await expect(
-      categoryDialog.getByText(mobileLongCategory, { exact: true }),
-    ).toBeVisible();
+    const tagOpener = page.getByRole('button', { name: '管理标签' });
+    await tagOpener.click();
+    const tagDialog = page.getByRole('dialog', { name: '管理标签' });
+    await expectVisibleBox(tagDialog);
+    await tagDialog.getByRole('textbox', { name: '新标签名称' }).fill(mobileLongTag);
+    await tagDialog.getByRole('button', { name: '新建标签' }).click();
+    const mobileTagRow = tagDialog.locator('li').filter({
+      hasText: mobileLongTag,
+    });
+    await expect(mobileTagRow).toBeVisible();
+    await mobileTagRow.evaluate((element) =>
+      element.scrollIntoView({ block: 'center' }),
+    );
     await expectNonblankLayout(page);
     await page.screenshot({
-      path: screenshot('skill-manager-mobile-390x844-categories.png'),
+      path: screenshot('skill-manager-mobile-390x844-tags.png'),
       fullPage: false,
     });
 
-    await categoryDialog
-      .getByRole('button', { name: `删除 ${mobileLongCategory}` })
+    await tagDialog.getByRole('button', { name: `删除 ${mobileLongTag}` }).click();
+    await expect(
+      tagDialog.getByText(`删除“${mobileLongTag}”后，0 个技能将移除此标签。`),
+    ).toBeVisible();
+    await tagDialog
+      .getByRole('button', { name: `确认删除 ${mobileLongTag}` })
       .click();
-    await categoryDialog
-      .getByRole('button', { name: `确认删除 ${mobileLongCategory}` })
-      .click();
+    await tagDialog.getByRole('button', { name: '关闭标签管理' }).click();
+    await expect(tagOpener).toBeFocused();
 
-    await categoryDialog.getByRole('button', { name: '关闭分类管理' }).click();
-    await page.getByRole('button', { name: sharedTitle }).click();
+    await page.getByRole('button', { name: '列表视图' }).click();
+    await page.getByRole('searchbox', { name: '搜索技能' }).fill(sharedTitle);
+    const row = skillItem(page, sharedTitle);
+    await row.getByRole('button', { name: sharedTitle }).click();
     const detail = page.getByRole('dialog', { name: `${sharedTitle} 详情` });
     await expectVisibleBox(detail);
     await expect(detail.getByRole('button', { name: '关闭详情' })).toBeFocused();
+    await expectSkillFieldsDoNotOverlap(row, viewport);
+    const tagSearch = detail.getByRole('searchbox', { name: '搜索标签' });
+    await tagSearch.fill('Research');
+    await expect(
+      detail.getByRole('group', { name: '选择标签' }).getByRole('checkbox', {
+        name: 'Research',
+      }),
+    ).toBeChecked();
+    await tagSearch.fill('');
+    await expect(
+      detail.getByRole('group', { name: '选择标签' }).getByRole('checkbox'),
+    ).toHaveCount(30);
     await expectNonblankLayout(page);
     await page.screenshot({
       path: screenshot('skill-manager-mobile-390x844-detail.png'),

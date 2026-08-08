@@ -1,4 +1,4 @@
-import { mkdir, rm, writeFile } from 'node:fs/promises';
+import { mkdir, rm, symlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 
@@ -33,12 +33,12 @@ const writeSkill = async (
 
 const sharedSkill = `---
 name: shared-workflow
-description: nebula-description searchable duplicate workflow.
+description: nebula-description searchable duplicate workflow for product design, user research, research analysis, and writing.
 ---
 `;
 const sharedOpenAi = `interface:
   display_name: Shared Workflow Studio
-  short_description: nebula-description searchable duplicate workflow.
+  short_description: nebula-description searchable duplicate workflow for product design, user research, and research analysis.
   default_prompt: orchestrate-nebula with the authored shared workflow prompt.
 `;
 
@@ -82,6 +82,12 @@ description: longest-description-search A deliberately long description with Sup
 `,
     ),
   ]);
+
+  await symlink(
+    E2E_DATA_DIRECTORY,
+    path.join(E2E_ROOTS[0]!.path, 'escaped-data-link'),
+    'dir',
+  );
 };
 
 const startedDirectly =
