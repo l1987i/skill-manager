@@ -292,6 +292,15 @@ describe('responsive tag layout contracts', () => {
     );
   });
 
+  it('renders tag chips with filled default and selected states', () => {
+    expect(clientStyles).toMatch(
+      /\.sidebar-section\.tag-nav \.tag-filter-chip\s*\{[^}]*border:\s*1px solid #d7dbe0;[^}]*background:\s*#eef1f4;/u,
+    );
+    expect(clientStyles).toMatch(
+      /\.sidebar-section\.tag-nav \.tag-filter-chip\[aria-pressed="true"\]\s*\{[^}]*border-color:\s*#9fc0eb;[^}]*background:\s*#e2edfc;/u,
+    );
+  });
+
   it('removes nested vertical scrolling and bounds chip mode below 900px', () => {
     expect(clientStyles).toMatch(
       /@media \(max-width: 899px\)\s*\{[\s\S]*?\.sidebar\s*\{[^}]*height:\s*auto;[^}]*overflow:\s*hidden;/u,

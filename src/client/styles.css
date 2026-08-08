@@ -273,6 +273,29 @@ textarea:focus-visible {
   grid-template-columns: minmax(0, auto) auto;
   min-height: 28px;
   padding: 4px 8px;
+  border: 1px solid #d7dbe0;
+  border-radius: 5px;
+  background: #eef1f4;
+  color: #42474f;
+}
+
+.sidebar-section.tag-nav .tag-filter-chip > span:last-child {
+  color: #737a83;
+}
+
+.sidebar-section.tag-nav .tag-filter-chip:hover {
+  border-color: #c5cbd3;
+  background: #e4e8ed;
+}
+
+.sidebar-section.tag-nav .tag-filter-chip[aria-pressed="true"] {
+  border-color: #9fc0eb;
+  background: #e2edfc;
+  color: #135ebd;
+}
+
+.sidebar-section.tag-nav .tag-filter-chip[aria-pressed="true"] > span:last-child {
+  color: inherit;
 }
 
 .tag-filter-row {
