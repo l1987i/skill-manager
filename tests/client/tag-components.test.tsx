@@ -244,6 +244,88 @@ describe('Sidebar', () => {
 });
 
 describe('responsive tag layout contracts', () => {
+  it('gives only the desktop tag region ownership of vertical scrolling', () => {
+    expect(clientStyles).toMatch(
+      /@media \(min-width: 900px\)\s*\{[\s\S]*?\.sidebar\s*\{[^}]*height:\s*calc\(100vh - 54px\);[^}]*overflow:\s*hidden;/u,
+    );
+    expect(clientStyles).toMatch(
+      /@media \(min-width: 900px\)\s*\{[\s\S]*?\.sidebar nav\s*\{[^}]*display:\s*grid;[^}]*grid-template-rows:\s*auto minmax\(0, 1fr\) auto;[^}]*min-height:\s*0;/u,
+    );
+    expect(clientStyles).toMatch(
+      /@media \(min-width: 900px\)\s*\{[\s\S]*?\.tag-nav\s*\{[^}]*grid-template-rows:\s*auto minmax\(0, 1fr\);[^}]*min-height:\s*0;[^}]*overflow:\s*hidden;/u,
+    );
+    expect(clientStyles).toMatch(
+      /@media \(min-width: 900px\)\s*\{[\s\S]*?\.tag-scroll-region\s*\{[^}]*min-height:\s*0;[^}]*overflow-y:\s*auto;[^}]*overscroll-behavior-y:\s*contain;/u,
+    );
+  });
+
+  it('keeps the tag header and display controls compact above the scroll region', () => {
+    expect(clientStyles).toMatch(
+      /\.tag-section-header\s*\{[^}]*display:\s*flex;[^}]*flex:\s*0 0 auto;/u,
+    );
+    expect(clientStyles).toMatch(
+      /\.tag-display-controls\s*\{[^}]*display:\s*grid;[^}]*grid-template-columns:\s*repeat\(2, 26px\);[^}]*width:\s*52px;/u,
+    );
+    expect(clientStyles).toMatch(
+      /\.sidebar-section \.tag-display-controls button\s*\{[^}]*width:\s*27px;[^}]*min-width:\s*27px;[^}]*height:\s*26px;[^}]*min-height:\s*26px;/u,
+    );
+  });
+
+  it('wraps compact tag chips without inheriting full-width sidebar buttons', () => {
+    expect(clientStyles).toMatch(
+      /\.tag-chip-list\s*\{[^}]*display:\s*flex;[^}]*flex-wrap:\s*wrap;/u,
+    );
+    expect(clientStyles).toMatch(
+      /\.sidebar-section \.tag-filter-chip\s*\{[^}]*width:\s*auto;[^}]*max-width:\s*100%;[^}]*min-width:\s*0;/u,
+    );
+  });
+
+  it('removes nested vertical scrolling and bounds chip mode below 900px', () => {
+    expect(clientStyles).toMatch(
+      /@media \(max-width: 899px\)\s*\{[\s\S]*?\.sidebar\s*\{[^}]*height:\s*auto;[^}]*overflow:\s*hidden;/u,
+    );
+    expect(clientStyles).toMatch(
+      /@media \(max-width: 899px\)\s*\{[\s\S]*?\.sidebar nav\s*\{[^}]*display:\s*flex;[^}]*height:\s*auto;/u,
+    );
+    expect(clientStyles).toMatch(
+      /@media \(max-width: 899px\)\s*\{[\s\S]*?\.tag-nav\s*\{[^}]*min-height:\s*auto;[^}]*overflow:\s*visible;/u,
+    );
+    expect(clientStyles).toMatch(
+      /@media \(max-width: 899px\)\s*\{[\s\S]*?\.tag-scroll-region\s*\{[^}]*min-height:\s*auto;[^}]*overflow-y:\s*visible;[^}]*overscroll-behavior-y:\s*auto;/u,
+    );
+    expect(clientStyles).toMatch(
+      /@media \(max-width: 899px\)\s*\{[\s\S]*?\.tag-nav:has\(\.tag-chip-list\)\s*\{[^}]*width:\s*calc\(100vw - 24px\);[^}]*max-width:\s*calc\(100vw - 24px\);/u,
+    );
+    expect(clientStyles).toMatch(
+      /@media \(max-width: 899px\)\s*\{[\s\S]*?\.tag-chip-list\s*\{[^}]*min-width:\s*0;[^}]*max-width:\s*100%;[^}]*overflow-x:\s*hidden;[^}]*flex-wrap:\s*wrap;/u,
+    );
+  });
+
+  it('uses one fixed card height for every responsive grid', () => {
+    expect(clientStyles).toMatch(/--skill-card-height:\s*224px;/u);
+    expect(clientStyles).toMatch(
+      /\.skill-grid\s*\{[^}]*grid-auto-rows:\s*var\(--skill-card-height\);/u,
+    );
+    expect(clientStyles).toMatch(
+      /\.skill-grid > li\s*\{[^}]*height:\s*100%;/u,
+    );
+    expect(clientStyles).toMatch(
+      /\.skill-card\s*\{[^}]*height:\s*100%;[^}]*overflow:\s*hidden;/u,
+    );
+    expect(clientStyles).toMatch(
+      /\.skill-card-header\s*\{[^}]*height:\s*24px;[^}]*min-height:\s*24px;[^}]*overflow:\s*hidden;/u,
+    );
+  });
+
+  it('reserves enough native select space for its arrow and counts', () => {
+    expect(clientStyles).toMatch(
+      /\.toolbar select\s*\{[^}]*max-width:\s*160px;[^}]*padding:\s*0 38px 0 10px;/u,
+    );
+    expect(clientStyles).toMatch(
+      /@media \(max-width: 640px\)\s*\{[\s\S]*?\.toolbar select\s*\{[^}]*max-width:\s*none;/u,
+    );
+  });
+
   it('uses explicit zero-minimum grid areas when detail is open at medium widths', () => {
     expect(clientStyles).toMatch(
       /@media \(min-width: 950px\) and \(max-width: 1361px\)\s*\{[\s\S]*?\.app-shell\.has-detail \.skill-row\s*\{[\s\S]*?grid-template-columns:\s*repeat\(2, minmax\(0, 1fr\)\);/u,
