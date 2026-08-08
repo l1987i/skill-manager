@@ -87,8 +87,11 @@ export const DetailPanel = ({
     'idle',
   );
   const copyResetTimer = useRef<number | null>(null);
+  const copyGeneration = useRef(0);
+  const mounted = useRef(true);
 
   useEffect(() => {
+    copyGeneration.current += 1;
     setTagIds(canonicalizeTagIds(tags, skill.tagIds));
     setNote(skill.note);
     setCopyState('idle');
@@ -98,14 +101,21 @@ export const DetailPanel = ({
     }
   }, [skill.id, skill.tagIds, skill.note, tags]);
 
-  useEffect(
-    () => () => {
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      copyGeneration.current += 1;
       if (copyResetTimer.current !== null) {
         window.clearTimeout(copyResetTimer.current);
+        copyResetTimer.current = null;
       }
-    },
-    [],
-  );
+    };
+  }, []);
+
+  useEffect(() => {
+    setTagQuery('');
+  }, [skill.id]);
 
   useEffect(() => {
     if (modal) closeRef.current?.focus();
@@ -138,6 +148,8 @@ export const DetailPanel = ({
     );
   };
   const copyPrompt = async (): Promise<void> => {
+    const generation = copyGeneration.current + 1;
+    copyGeneration.current = generation;
     if (copyResetTimer.current !== null) {
       window.clearTimeout(copyResetTimer.current);
       copyResetTimer.current = null;
@@ -145,12 +157,15 @@ export const DetailPanel = ({
     try {
       if (navigator.clipboard === undefined) throw new Error('Unavailable');
       await navigator.clipboard.writeText(skill.prompt.text);
+      if (!mounted.current || generation !== copyGeneration.current) return;
       setCopyState('success');
       copyResetTimer.current = window.setTimeout(() => {
+        if (!mounted.current || generation !== copyGeneration.current) return;
         setCopyState('idle');
         copyResetTimer.current = null;
       }, 1800);
     } catch {
+      if (!mounted.current || generation !== copyGeneration.current) return;
       setCopyState('error');
     }
   };

@@ -30,24 +30,93 @@ export const TagDialog = ({
   onDelete,
 }: TagDialogProps) => {
   const dialogRef = useRef<HTMLDivElement>(null);
+  const confirmationCancelRef = useRef<HTMLButtonElement>(null);
+  const editButtonRefs = useRef(new Map<string, HTMLButtonElement>());
+  const deleteButtonRefs = useRef(new Map<string, HTMLButtonElement>());
+  const pendingFocus = useRef<
+    | { kind: 'edit' | 'delete'; tagId: string }
+    | { kind: 'dialog' }
+    | null
+  >(null);
+  const mounted = useRef(true);
+  const operationGeneration = useRef(0);
   const [newName, setNewName] = useState('');
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editName, setEditName] = useState('');
   const [deleteId, setDeleteId] = useState<string | null>(null);
   const deleteTag = tags.find((tag) => tag.id === deleteId) ?? null;
+  const confirmationTagId = deleteTag?.id ?? null;
   const mutationsLocked = busy || deleteId !== null;
 
   useEffect(() => {
     dialogRef.current?.querySelector<HTMLElement>(focusableSelector)?.focus();
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      operationGeneration.current += 1;
+    };
   }, []);
 
   useEffect(() => {
     const onDocumentKeyDown = (event: globalThis.KeyboardEvent): void => {
       if (event.key === 'Escape' && !busy && deleteId === null) onClose();
+      if (
+        event.key === 'Tab' &&
+        dialogRef.current !== null &&
+        !dialogRef.current.contains(document.activeElement)
+      ) {
+        const focusable = [
+          ...dialogRef.current.querySelectorAll<HTMLElement>(focusableSelector),
+        ];
+        const target =
+          (event.shiftKey ? focusable.at(-1) : focusable[0]) ??
+          dialogRef.current;
+        event.preventDefault();
+        target.focus();
+      }
     };
     document.addEventListener('keydown', onDocumentKeyDown);
     return () => document.removeEventListener('keydown', onDocumentKeyDown);
   }, [busy, deleteId, onClose]);
+
+  useEffect(() => {
+    if (confirmationTagId !== null) {
+      confirmationCancelRef.current?.focus();
+    }
+  }, [confirmationTagId]);
+
+  useEffect(() => {
+    const pending = pendingFocus.current;
+    if (pending === null) return;
+    const target =
+      pending.kind === 'dialog'
+        ? dialogRef.current?.querySelector<HTMLElement>(focusableSelector) ??
+          dialogRef.current
+        : pending.kind === 'edit'
+          ? (editButtonRefs.current.get(pending.tagId) ?? null)
+          : (deleteButtonRefs.current.get(pending.tagId) ?? null);
+    if (target !== null && !target.hasAttribute('disabled')) {
+      pendingFocus.current = null;
+      target.focus();
+    }
+  });
+
+  const runSafely = async (
+    operation: () => Promise<boolean>,
+  ): Promise<boolean> => {
+    const generation = operationGeneration.current + 1;
+    operationGeneration.current = generation;
+    try {
+      const success = await operation();
+      return (
+        success &&
+        mounted.current &&
+        generation === operationGeneration.current
+      );
+    } catch {
+      return false;
+    }
+  };
 
   const trapFocus = (event: KeyboardEvent<HTMLDivElement>): void => {
     if (event.key !== 'Tab') return;
@@ -55,7 +124,11 @@ export const TagDialog = ({
       ...(dialogRef.current?.querySelectorAll<HTMLElement>(focusableSelector) ??
         []),
     ];
-    if (focusable.length === 0) return;
+    if (focusable.length === 0) {
+      event.preventDefault();
+      dialogRef.current?.focus();
+      return;
+    }
     const first = focusable[0]!;
     const last = focusable.at(-1)!;
     if (!event.shiftKey && document.activeElement === last) {
@@ -75,7 +148,7 @@ export const TagDialog = ({
       orderedTagIds[destination]!,
       orderedTagIds[index]!,
     ];
-    void onReorder(orderedTagIds);
+    void runSafely(() => onReorder(orderedTagIds));
   };
 
   return (
@@ -93,6 +166,7 @@ export const TagDialog = ({
         role="dialog"
         aria-modal="true"
         aria-labelledby="tag-dialog-title"
+        tabIndex={-1}
         onKeyDown={trapFocus}
       >
         <header className="dialog-header">
@@ -114,9 +188,17 @@ export const TagDialog = ({
             <p>{`删除“${deleteTag.name}”后，${skillCounts[deleteTag.id] ?? 0} 个技能将移除此标签。`}</p>
             <div className="form-actions">
               <button
+                ref={confirmationCancelRef}
                 type="button"
                 disabled={busy}
-                onClick={() => setDeleteId(null)}
+                onClick={() => {
+                  operationGeneration.current += 1;
+                  pendingFocus.current = {
+                    kind: 'delete',
+                    tagId: deleteTag.id,
+                  };
+                  setDeleteId(null);
+                }}
               >
                 取消
               </button>
@@ -126,9 +208,14 @@ export const TagDialog = ({
                 disabled={busy}
                 aria-label={`确认删除 ${deleteTag.name}`}
                 onClick={() => {
-                  void onDelete(deleteTag.id).then((success) => {
-                    if (success) setDeleteId(null);
-                  });
+                  void runSafely(() => onDelete(deleteTag.id)).then(
+                    (success) => {
+                      if (success) {
+                        pendingFocus.current = { kind: 'dialog' };
+                        setDeleteId(null);
+                      }
+                    },
+                  );
                 }}
               >
                 确认删除
@@ -152,8 +239,16 @@ export const TagDialog = ({
                     type="button"
                     disabled={mutationsLocked || editName.trim().length === 0}
                     onClick={() => {
-                      void onRename(tag.id, editName.trim()).then((success) => {
-                        if (success) setEditingId(null);
+                      void runSafely(() =>
+                        onRename(tag.id, editName.trim()),
+                      ).then((success) => {
+                        if (success) {
+                          pendingFocus.current = {
+                            kind: 'edit',
+                            tagId: tag.id,
+                          };
+                          setEditingId(null);
+                        }
                       });
                     }}
                   >
@@ -162,7 +257,14 @@ export const TagDialog = ({
                   <button
                     type="button"
                     disabled={mutationsLocked}
-                    onClick={() => setEditingId(null)}
+                    onClick={() => {
+                      operationGeneration.current += 1;
+                      pendingFocus.current = {
+                        kind: 'edit',
+                        tagId: tag.id,
+                      };
+                      setEditingId(null);
+                    }}
                   >
                     取消
                   </button>
@@ -194,6 +296,13 @@ export const TagDialog = ({
                     <ArrowDown aria-hidden="true" size={16} />
                   </button>
                   <button
+                    ref={(element) => {
+                      if (element === null) {
+                        editButtonRefs.current.delete(tag.id);
+                      } else {
+                        editButtonRefs.current.set(tag.id, element);
+                      }
+                    }}
                     className="icon-button"
                     type="button"
                     aria-label={`编辑 ${tag.name}`}
@@ -207,6 +316,13 @@ export const TagDialog = ({
                     <Pencil aria-hidden="true" size={16} />
                   </button>
                   <button
+                    ref={(element) => {
+                      if (element === null) {
+                        deleteButtonRefs.current.delete(tag.id);
+                      } else {
+                        deleteButtonRefs.current.set(tag.id, element);
+                      }
+                    }}
                     className="icon-button"
                     type="button"
                     aria-label={`删除 ${tag.name}`}
@@ -227,7 +343,7 @@ export const TagDialog = ({
             event.preventDefault();
             const name = newName.trim();
             if (mutationsLocked || name.length === 0) return;
-            void onCreate(name).then((success) => {
+            void runSafely(() => onCreate(name)).then((success) => {
               if (success) setNewName('');
             });
           }}

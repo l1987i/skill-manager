@@ -1,6 +1,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 
 import {
+  act,
   fireEvent,
   render,
   screen,
@@ -19,6 +20,16 @@ const editorSources = [
   readFileSync('src/client/components/TagDialog.tsx', 'utf8'),
   clientStyles,
 ].join('\n');
+
+const deferred = <T,>() => {
+  let resolve!: (value: T | PromiseLike<T>) => void;
+  let reject!: (reason?: unknown) => void;
+  const promise = new Promise<T>((promiseResolve, promiseReject) => {
+    resolve = promiseResolve;
+    reject = promiseReject;
+  });
+  return { promise, reject, resolve };
+};
 
 const makeTag = (id: string, name: string): Tag => ({
   id,
@@ -201,6 +212,31 @@ describe('DetailPanel tag editing', () => {
     );
   });
 
+  it('clears tag search only when the selected skill changes', () => {
+    const skillA = makeSkill();
+    const { rerender } = render(
+      <DetailPanel {...detailProps} skill={skillA} />,
+    );
+    const search = screen.getByRole('searchbox', { name: '搜索标签' });
+    fireEvent.change(search, { target: { value: '产品' } });
+    expect(screen.getAllByRole('checkbox')).toHaveLength(1);
+
+    rerender(
+      <DetailPanel {...detailProps} skill={skillA} tags={[...tags].reverse()} />,
+    );
+    expect(search).toHaveValue('产品');
+    expect(screen.getAllByRole('checkbox')).toHaveLength(1);
+
+    rerender(
+      <DetailPanel
+        {...detailProps}
+        skill={makeSkill({ id: 'skill-two', title: 'Skill Two' })}
+      />,
+    );
+    expect(search).toHaveValue('');
+    expect(screen.getAllByRole('checkbox')).toHaveLength(tags.length);
+  });
+
   it('disables all writable tag controls while pending or write blocked', () => {
     const { rerender } = render(
       <DetailPanel {...detailProps} savePending={true} />,
@@ -297,6 +333,85 @@ describe('DetailPanel tag editing', () => {
       shiftKey: true,
     });
     expect(screen.getByRole('textbox', { name: '备注' })).toHaveFocus();
+  });
+
+  it.each(['resolve', 'reject'] as const)(
+    'ignores a stale copy %s after switching skills',
+    async (outcome) => {
+      const copy = deferred<void>();
+      const writeText = vi.fn(() => copy.promise);
+      Object.defineProperty(navigator, 'clipboard', {
+        configurable: true,
+        value: { writeText },
+      });
+      const { rerender } = render(<DetailPanel {...detailProps} />);
+
+      fireEvent.click(screen.getByRole('button', { name: '复制提示词' }));
+      expect(writeText).toHaveBeenCalledWith('Use this skill.');
+      rerender(
+        <DetailPanel
+          {...detailProps}
+          skill={makeSkill({
+            id: 'skill-two',
+            title: 'Skill Two',
+            prompt: { text: 'Use skill two.', generated: false },
+          })}
+        />,
+      );
+
+      await act(async () => {
+        if (outcome === 'resolve') copy.resolve();
+        else copy.reject(new Error('copy failed'));
+        await Promise.resolve();
+      });
+
+      const status = screen.getByRole('status');
+      expect(status).toBeEmptyDOMElement();
+      expect(status).not.toHaveTextContent('提示词已复制');
+      expect(status).not.toHaveTextContent('无法复制');
+    },
+  );
+
+  it('does not schedule copy state cleanup after unmount', async () => {
+    const copy = deferred<void>();
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText: vi.fn(() => copy.promise) },
+    });
+    const { unmount } = render(<DetailPanel {...detailProps} />);
+    fireEvent.click(screen.getByRole('button', { name: '复制提示词' }));
+    unmount();
+
+    const timeoutSpy = vi.spyOn(window, 'setTimeout');
+    try {
+      copy.resolve();
+      await copy.promise;
+      await Promise.resolve();
+
+      expect(timeoutSpy).not.toHaveBeenCalled();
+    } finally {
+      timeoutSpy.mockRestore();
+    }
+  });
+
+  it('clears a current skill copy success after the display interval', async () => {
+    vi.useFakeTimers();
+    try {
+      Object.defineProperty(navigator, 'clipboard', {
+        configurable: true,
+        value: { writeText: vi.fn(async () => undefined) },
+      });
+      render(<DetailPanel {...detailProps} />);
+
+      fireEvent.click(screen.getByRole('button', { name: '复制提示词' }));
+      await act(async () => Promise.resolve());
+      expect(screen.getByRole('status')).toHaveTextContent('提示词已复制');
+
+      act(() => vi.advanceTimersByTime(1800));
+      expect(screen.getByRole('status')).toBeEmptyDOMElement();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('keeps the tag picker scrollable and long names away from native checkboxes', () => {
@@ -405,6 +520,34 @@ describe('TagDialog', () => {
       ).not.toBeInTheDocument(),
     );
     expect(onRename).toHaveBeenLastCalledWith('product', '可重试重命名');
+  });
+
+  it('catches a rejected mutation and keeps its draft available to retry', async () => {
+    const onCreate = vi
+      .fn()
+      .mockRejectedValueOnce(new Error('create failed'))
+      .mockResolvedValueOnce(true);
+    const { rerender } = render(
+      <TagDialog {...dialogProps} onCreate={onCreate} />,
+    );
+
+    const newName = screen.getByRole('textbox', { name: '新标签名称' });
+    fireEvent.change(newName, { target: { value: '拒绝后重试' } });
+    fireEvent.click(screen.getByRole('button', { name: '新建标签' }));
+    await waitFor(() => expect(onCreate).toHaveBeenCalledTimes(1));
+    expect(newName).toHaveValue('拒绝后重试');
+    rerender(
+      <TagDialog
+        {...dialogProps}
+        error="新建失败"
+        onCreate={onCreate}
+      />,
+    );
+    expect(screen.getByRole('alert')).toHaveTextContent('新建失败');
+
+    fireEvent.click(screen.getByRole('button', { name: '新建标签' }));
+    await waitFor(() => expect(onCreate).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(newName).toHaveValue(''));
   });
 
   it('keeps the controlled order and dialog open when reorder fails', async () => {
@@ -584,6 +727,112 @@ describe('TagDialog', () => {
     expect(newName).toHaveFocus();
     fireEvent.keyDown(dialog, { key: 'Tab' });
     expect(close).toHaveFocus();
+  });
+
+  it('moves focus into delete confirmation and restores the delete trigger on cancel', async () => {
+    render(<TagDialog {...dialogProps} />);
+
+    fireEvent.click(screen.getByRole('button', { name: '删除 产品 设计' }));
+    const confirmation = screen
+      .getByRole('button', { name: '确认删除 产品 设计' })
+      .closest<HTMLElement>('.delete-confirmation')!;
+    const cancel = within(confirmation).getByRole('button', { name: '取消' });
+    expect(cancel).toHaveFocus();
+
+    fireEvent.click(cancel);
+    await waitFor(() =>
+      expect(
+        screen.getByRole('button', { name: '删除 产品 设计' }),
+      ).toHaveFocus(),
+    );
+  });
+
+  it('restores the edit trigger after rename cancel and successful save', async () => {
+    const onRename = vi.fn(async () => true);
+    render(<TagDialog {...dialogProps} onRename={onRename} />);
+
+    fireEvent.click(screen.getByRole('button', { name: '编辑 产品 设计' }));
+    expect(
+      screen.getByRole('textbox', { name: '标签名称 产品 设计' }),
+    ).toHaveFocus();
+    fireEvent.click(screen.getByRole('button', { name: '取消' }));
+    await waitFor(() =>
+      expect(
+        screen.getByRole('button', { name: '编辑 产品 设计' }),
+      ).toHaveFocus(),
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: '编辑 产品 设计' }));
+    fireEvent.change(
+      screen.getByRole('textbox', { name: '标签名称 产品 设计' }),
+      { target: { value: '产品策略' } },
+    );
+    fireEvent.click(screen.getByRole('button', { name: '保存' }));
+    await waitFor(() =>
+      expect(
+        screen.getByRole('button', { name: '编辑 产品 设计' }),
+      ).toHaveFocus(),
+    );
+    expect(onRename).toHaveBeenCalledWith('product', '产品策略');
+  });
+
+  it('focuses a stable dialog control after a successfully removed tag', async () => {
+    const deletion = deferred<boolean>();
+    const onDelete = vi.fn(() => deletion.promise);
+    const { rerender } = render(
+      <TagDialog {...dialogProps} onDelete={onDelete} />,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: '删除 产品 设计' }));
+    fireEvent.click(
+      screen.getByRole('button', { name: '确认删除 产品 设计' }),
+    );
+    rerender(
+      <TagDialog
+        {...dialogProps}
+        tags={tags.filter((tag) => tag.id !== 'product')}
+        onDelete={onDelete}
+      />,
+    );
+    deletion.resolve(true);
+    await act(async () => deletion.promise);
+
+    await waitFor(() =>
+      expect(
+        screen.getByRole('button', { name: '关闭标签管理' }),
+      ).toHaveFocus(),
+    );
+  });
+
+  it('pulls focus back into the dialog on Tab when focus is outside', () => {
+    const backgroundButton = document.createElement('button');
+    document.body.append(backgroundButton);
+    try {
+      render(<TagDialog {...dialogProps} />);
+      backgroundButton.focus();
+      expect(backgroundButton).toHaveFocus();
+
+      fireEvent.keyDown(document, { key: 'Tab' });
+      expect(
+        screen.getByRole('button', { name: '关闭标签管理' }),
+      ).toHaveFocus();
+    } finally {
+      backgroundButton.remove();
+    }
+  });
+
+  it('pulls external focus to the dialog itself when busy disables every control', () => {
+    const backgroundButton = document.createElement('button');
+    document.body.append(backgroundButton);
+    try {
+      render(<TagDialog {...dialogProps} busy={true} />);
+      backgroundButton.focus();
+
+      fireEvent.keyDown(document, { key: 'Tab' });
+      expect(screen.getByRole('dialog', { name: '管理标签' })).toHaveFocus();
+    } finally {
+      backgroundButton.remove();
+    }
   });
 
   it('replaces the old CategoryDialog module and category CSS selectors', () => {
