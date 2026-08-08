@@ -1117,8 +1117,7 @@ textarea:focus-visible {
   align-content: flex-start;
   flex-wrap: wrap;
   gap: 5px;
-  border: 1px solid #cfd3d9;
-  border-radius: 5px;
+  border: 0;
   background: #ffffff;
 }
 
