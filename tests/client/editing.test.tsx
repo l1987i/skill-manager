@@ -999,7 +999,7 @@ describe('edit lifecycle guards', () => {
     expect(screen.queryByText('旧标签')).not.toBeInTheDocument();
   });
 
-  it('does not update state after unmounting with a pending mutation', async () => {
+  it('settles a pending mutation after unmount without React warnings', async () => {
     const stale = deferred<
       Awaited<ReturnType<ReturnType<typeof createFakeApi>['updateSkill']>>
     >();

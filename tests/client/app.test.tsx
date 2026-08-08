@@ -455,6 +455,73 @@ describe('App operational states', () => {
     expect(screen.queryByText('Stale Rescan Skill')).not.toBeInTheDocument();
     expect(screen.queryByText(/扫描完成/)).not.toBeInTheDocument();
   });
+
+  it('clears stale inventory while a replacement API is loading', async () => {
+    const replacementLoad = deferred<ReturnType<typeof makeClientInventory>>();
+    const firstApi = createFakeApi();
+    const replacementInventory = makeClientInventory({
+      skills: [
+        makeClientSkill({
+          id: 'current-api',
+          canonicalName: 'current-api',
+          title: 'Current API Skill',
+          favorite: false,
+          tagIds: [],
+          note: '',
+        }),
+      ],
+    });
+    const secondApi = createFakeApi(replacementInventory);
+    secondApi.getInventory.mockReturnValueOnce(replacementLoad.promise);
+    const { rerender } = render(<App api={firstApi} />);
+    const staleSkillButton = await screen.findByRole('button', {
+      name: 'PM Make',
+    });
+    const staleTagManager = screen.getByRole('button', { name: '管理标签' });
+
+    rerender(<App api={secondApi} />);
+    fireEvent.click(staleSkillButton);
+    const staleFavorite = screen.queryByRole('button', {
+      name: '取消收藏 PM Make',
+    });
+    if (staleFavorite !== null) fireEvent.click(staleFavorite);
+    await act(async () => {
+      await Promise.resolve();
+    });
+    fireEvent.click(staleTagManager);
+    const staleDialog = screen.queryByRole('dialog', { name: '管理标签' });
+    if (staleDialog !== null) {
+      fireEvent.change(
+        within(staleDialog).getByRole('textbox', { name: '新标签名称' }),
+        { target: { value: '不应创建' } },
+      );
+      fireEvent.click(
+        within(staleDialog).getByRole('button', { name: '新建标签' }),
+      );
+    }
+
+    expect(screen.getByText('正在载入技能…')).toBeInTheDocument();
+    expect(screen.queryByText('PM Make')).not.toBeInTheDocument();
+    expect(secondApi.updateSkill).not.toHaveBeenCalled();
+    expect(secondApi.createTag).not.toHaveBeenCalled();
+
+    await act(async () => {
+      replacementLoad.resolve(replacementInventory);
+      await replacementLoad.promise;
+    });
+    expect(screen.queryByText('PM Make')).not.toBeInTheDocument();
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Current API Skill' }),
+    );
+    fireEvent.click(
+      screen.getByRole('button', { name: '收藏 Current API Skill' }),
+    );
+    await waitFor(() =>
+      expect(secondApi.updateSkill).toHaveBeenCalledWith('current-api', {
+        favorite: true,
+      }),
+    );
+  });
 });
 
 describe('browser API', () => {

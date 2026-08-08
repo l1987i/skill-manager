@@ -154,6 +154,7 @@ export const App = ({ api }: AppProps) => {
     activeFavorite.current = null;
     activeSave.current = null;
     activeTagMutation.current = null;
+    setInventory(null);
     setScanning(false);
     setScanError('');
     setScanMessage('');
