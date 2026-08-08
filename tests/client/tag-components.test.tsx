@@ -221,6 +221,7 @@ const toolbarProps = {
   onViewChange: vi.fn(),
   source: null,
   onSourceChange: vi.fn(),
+  counts,
   health: [] as const,
   onHealthChange: vi.fn(),
   scanning: false,
@@ -237,6 +238,18 @@ describe('Toolbar', () => {
 
     expect(sourceSelect).not.toHaveAttribute('multiple');
     expect(sourceSelect).toHaveValue('all');
+    expect(
+      within(sourceSelect)
+        .getAllByRole('option')
+        .map((option) => option.textContent),
+    ).toEqual([
+      '全部来源（8）',
+      'Codex（2）',
+      'Agents（1）',
+      'CC Switch（1）',
+      '插件（2）',
+      '自定义（2）',
+    ]);
     expect(
       within(sourceSelect).queryByRole('option', { name: '多个来源' }),
     ).not.toBeInTheDocument();

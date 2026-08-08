@@ -1,7 +1,7 @@
 import { Grid2X2, List, RefreshCw, Search } from 'lucide-react';
 
 import type { SourceKind } from '../../shared/types.js';
-import type { HealthFilter, ViewMode } from '../inventory.js';
+import type { HealthFilter, InventoryCounts, ViewMode } from '../inventory.js';
 
 export interface ToolbarProps {
   query: string;
@@ -10,6 +10,7 @@ export interface ToolbarProps {
   onViewChange: (view: ViewMode) => void;
   source: SourceKind | null;
   onSourceChange: (source: SourceKind | null) => void;
+  counts: InventoryCounts;
   health: readonly HealthFilter[];
   onHealthChange: (health: HealthFilter[]) => void;
   scanning: boolean;
@@ -24,6 +25,7 @@ export const Toolbar = ({
   onViewChange,
   source,
   onSourceChange,
+  counts,
   health,
   onHealthChange,
   scanning,
@@ -50,12 +52,14 @@ export const Toolbar = ({
         onSourceChange(value === 'all' ? null : (value as SourceKind));
       }}
     >
-      <option value="all">全部来源</option>
-      <option value="codex">Codex</option>
-      <option value="agents">Agents</option>
-      <option value="cc-switch">CC Switch</option>
-      <option value="plugin">插件</option>
-      <option value="custom">自定义</option>
+      <option value="all">全部来源（{counts.all}）</option>
+      <option value="codex">Codex（{counts.sources.codex}）</option>
+      <option value="agents">Agents（{counts.sources.agents}）</option>
+      <option value="cc-switch">
+        CC Switch（{counts.sources['cc-switch']}）
+      </option>
+      <option value="plugin">插件（{counts.sources.plugin}）</option>
+      <option value="custom">自定义（{counts.sources.custom}）</option>
     </select>
     <select
       aria-label="工具栏状态筛选"

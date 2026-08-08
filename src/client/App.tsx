@@ -15,7 +15,6 @@ import { SkillList } from './components/SkillList.js';
 import { Toolbar } from './components/Toolbar.js';
 import {
   DEFAULT_PREFERENCES,
-  deriveFacetCounts,
   deriveInventoryCounts,
   filterSkills,
   loadPreferences,
@@ -640,18 +639,10 @@ export const App = ({ api }: AppProps) => {
   }
 
   if (inventory === null) return null;
-  const counts = deriveFacetCounts(inventory.skills, inventory.tags, {
-    query,
-    source: preferences.source,
-    health: preferences.health,
-    scope: preferences.scope,
-    selectedTagIds: preferences.selectedTagIds,
-    tagNames,
-  });
-  const tagSkillCounts = deriveInventoryCounts(
+  const catalogCounts = deriveInventoryCounts(
     inventory.skills,
     inventory.tags,
-  ).tags;
+  );
   const scanNotices = summarizeScanNotices(inventory.scan);
 
   return (
@@ -679,7 +670,7 @@ export const App = ({ api }: AppProps) => {
       <div className={`app-shell${selectedSkill === null ? '' : ' has-detail'}`}>
         <Sidebar
           tags={inventory.tags}
-          counts={counts}
+          counts={catalogCounts}
           scope={preferences.scope}
           onScopeChange={(scope) =>
             setPreferences((current) => ({ ...current, scope }))
@@ -718,6 +709,7 @@ export const App = ({ api }: AppProps) => {
             onSourceChange={(source) =>
               setPreferences((current) => ({ ...current, source }))
             }
+            counts={catalogCounts}
             health={preferences.health}
             onHealthChange={(health) =>
               setPreferences((current) => ({ ...current, health }))
@@ -820,7 +812,7 @@ export const App = ({ api }: AppProps) => {
       {tagDialogOpen && (
         <TagDialog
           tags={inventory.tags}
-          skillCounts={tagSkillCounts}
+          skillCounts={catalogCounts.tags}
           busy={tagBusy}
           error={tagError}
           onClose={closeTagDialog}

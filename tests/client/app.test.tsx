@@ -19,6 +19,7 @@ import {
   deferred,
   makeClientInventory,
   makeClientSkill,
+  makeClientTag,
 } from '../helpers/client-fakes.js';
 
 describe('App inventory', () => {
@@ -103,36 +104,144 @@ describe('App inventory', () => {
     expect(screen.getByRole('combobox', { name: '工具栏状态筛选' })).toBeInTheDocument();
   });
 
-  it('updates navigation and facet counts from the active filters', async () => {
-    render(<App api={createFakeApi()} />);
-    await screen.findByText('PM Make');
+  it('keeps catalog counts stable while filters change visible results', async () => {
+    const source = (
+      kind: 'codex' | 'agents' | 'cc-switch' | 'plugin' | 'custom',
+    ) => ({
+      kind,
+      root: `/safe/${kind}`,
+      path: `/safe/${kind}/skill/SKILL.md`,
+      healthy: true,
+      warnings: [],
+    });
+    const productTag = makeClientTag({ id: 'product', name: '产品' });
+    const researchTag = makeClientTag({ id: 'research', name: '研究' });
+    const operationsTag = makeClientTag({ id: 'operations', name: '运维' });
+    const inventory = makeClientInventory({
+      tags: [productTag, researchTag, operationsTag],
+      skills: [
+        makeClientSkill({
+          id: 'product-research',
+          canonicalName: 'product-research',
+          title: 'Product Research',
+          favorite: true,
+          tagIds: ['product', 'research'],
+          sources: [source('codex'), source('plugin')],
+        }),
+        makeClientSkill({
+          id: 'codex-notes',
+          canonicalName: 'codex-notes',
+          title: 'Codex Notes',
+          favorite: false,
+          tagIds: ['product'],
+          sources: [source('codex')],
+          warnings: ['需要检查'],
+        }),
+        makeClientSkill({
+          id: 'agent-review',
+          canonicalName: 'agent-review',
+          title: 'Agent Review',
+          favorite: true,
+          tagIds: ['research'],
+          sources: [source('agents')],
+        }),
+        makeClientSkill({
+          id: 'switch-custom',
+          canonicalName: 'switch-custom',
+          title: 'Switch Custom',
+          favorite: false,
+          tagIds: [],
+          sources: [source('cc-switch'), source('custom')],
+          warnings: ['需要检查'],
+        }),
+        makeClientSkill({
+          id: 'plugin-custom',
+          canonicalName: 'plugin-custom',
+          title: 'Plugin Custom',
+          favorite: false,
+          tagIds: ['operations'],
+          sources: [source('plugin'), source('custom')],
+        }),
+      ],
+    });
+    render(<App api={createFakeApi(inventory)} />);
+    await screen.findByText('Product Research');
+
+    const navigation = screen.getByRole('navigation', { name: '技能库' });
+    const sourceSelect = screen.getByRole('combobox', {
+      name: '工具栏来源筛选',
+    });
+    const initialNavigationLabels = within(navigation)
+      .getAllByRole('button')
+      .map((button) => button.getAttribute('aria-label'));
+    const initialSourceOptions = within(sourceSelect)
+      .getAllByRole('option')
+      .map((option) => option.textContent);
+    const expectStableCounts = (): void => {
+      expect(
+        within(navigation)
+          .getAllByRole('button')
+          .map((button) => button.getAttribute('aria-label')),
+      ).toEqual(initialNavigationLabels);
+      expect(
+        within(sourceSelect)
+          .getAllByRole('option')
+          .map((option) => option.textContent),
+      ).toEqual(initialSourceOptions);
+    };
+    const expectResultCount = (count: number): void => {
+      expect(
+        within(screen.getByTestId('inventory-results')).getAllByRole('button'),
+      ).toHaveLength(count);
+    };
+
+    expect(initialNavigationLabels).toEqual([
+      '全部技能，5 项',
+      '收藏，2 项',
+      '无标签，1 项',
+      '产品，2 项',
+      '研究，2 项',
+      '运维，1 项',
+      '正常，3 项',
+      '有警告，2 项',
+    ]);
+    expect.soft(initialSourceOptions).toEqual([
+      '全部来源（5）',
+      'Codex（2）',
+      'Agents（1）',
+      'CC Switch（1）',
+      '插件（2）',
+      '自定义（2）',
+    ]);
+    expectResultCount(5);
+
+    fireEvent.click(screen.getByRole('button', { name: '产品，2 项' }));
+    expectResultCount(2);
+    expectStableCounts();
+    fireEvent.click(screen.getByRole('button', { name: '产品，2 项' }));
+
+    fireEvent.change(sourceSelect, { target: { value: 'plugin' } });
+    expectResultCount(2);
+    expectStableCounts();
+    fireEvent.change(sourceSelect, { target: { value: 'all' } });
+
+    fireEvent.click(screen.getByRole('button', { name: '有警告，2 项' }));
+    expectResultCount(2);
+    expectStableCounts();
+    fireEvent.click(screen.getByRole('button', { name: '有警告，2 项' }));
 
     fireEvent.change(screen.getByRole('searchbox', { name: '搜索技能' }), {
-      target: { value: 'Skill Review' },
+      target: { value: 'Agent Review' },
     });
-    expect(screen.getByRole('button', { name: '全部技能，1 项' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: '收藏，0 项' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: '无标签，0 项' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: '产品设计，0 项' })).toBeInTheDocument();
-
+    expectResultCount(1);
+    expectStableCounts();
     fireEvent.change(screen.getByRole('searchbox', { name: '搜索技能' }), {
       target: { value: '' },
     });
-    fireEvent.change(screen.getByRole('combobox', { name: '工具栏来源筛选' }), {
-      target: { value: 'agents' },
-    });
-    expect(screen.getByRole('button', { name: '全部技能，1 项' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: '收藏，0 项' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: '产品设计，0 项' })).toBeInTheDocument();
 
-    fireEvent.change(screen.getByRole('combobox', { name: '工具栏来源筛选' }), {
-      target: { value: 'all' },
-    });
-    fireEvent.click(screen.getByRole('button', { name: '有警告，1 项' }));
-    expect(screen.getByRole('button', { name: '全部技能，1 项' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: '无标签，0 项' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: '正常，1 项' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: '有警告，1 项' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '收藏，2 项' }));
+    expectResultCount(2);
+    expectStableCounts();
   });
 
   it('shows source badges, favorite and warning states, and compact scan warnings', async () => {
@@ -273,7 +382,7 @@ describe('App inventory', () => {
     render(<App api={createFakeApi()} />);
 
     expect(await screen.findByText('没有符合条件的技能')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: '收藏，0 项' })).toHaveAttribute(
+    expect(screen.getByRole('button', { name: '收藏，1 项' })).toHaveAttribute(
       'aria-current',
       'page',
     );
