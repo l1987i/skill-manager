@@ -335,7 +335,13 @@ describe('responsive tag layout contracts', () => {
       /\.skill-card\s*\{[^}]*height:\s*100%;[^}]*overflow:\s*hidden;/u,
     );
     expect(clientStyles).toMatch(
-      /\.skill-card-header\s*\{[^}]*height:\s*24px;[^}]*min-height:\s*24px;[^}]*overflow:\s*hidden;/u,
+      /\.skill-card\s*\{[^}]*display:\s*flex;[^}]*flex-direction:\s*column;/u,
+    );
+    expect(clientStyles).toMatch(
+      /\.skill-card > \.skill-state-icons\s*\{[^}]*position:\s*absolute;[^}]*top:\s*14px;[^}]*right:\s*14px;/u,
+    );
+    expect(clientStyles).toMatch(
+      /\.skill-card \.skill-tags\s*\{[^}]*margin-top:\s*auto;/u,
     );
   });
 
@@ -344,7 +350,13 @@ describe('responsive tag layout contracts', () => {
       /\.toolbar select\s*\{[^}]*max-width:\s*160px;[^}]*padding:\s*0 38px 0 10px;/u,
     );
     expect(clientStyles).toMatch(
+      /\.toolbar-select\s*\{[^}]*min-width:\s*112px;[^}]*max-width:\s*160px;/u,
+    );
+    expect(clientStyles).toMatch(
       /@media \(max-width: 640px\)\s*\{[\s\S]*?\.toolbar select\s*\{[^}]*max-width:\s*none;/u,
+    );
+    expect(clientStyles).toMatch(
+      /@media \(max-width: 640px\)\s*\{[\s\S]*?\.toolbar-select\s*\{[^}]*flex:\s*1 1 112px;[^}]*max-width:\s*none;/u,
     );
   });
 
@@ -505,10 +517,7 @@ describe('TagBadges', () => {
   });
 });
 
-describe.each([
-  ['grid', SkillGrid, '.skill-card'],
-  ['list', SkillList, '.skill-row'],
-] as const)('Skill%s tags', (_view, Component, itemSelector) => {
+describe('Skill list tags', () => {
   it('keeps source and tag regions distinct for zero and four tags', () => {
     const skills = [
       makeSkill({ id: 'untagged', title: 'Untagged skill' }),
@@ -519,14 +528,14 @@ describe.each([
       }),
     ];
     const { container } = render(
-      <Component
+      <SkillList
         skills={skills}
         tags={displayTags}
         selectedSkillId={null}
         onSelect={vi.fn()}
       />,
     );
-    const items = [...container.querySelectorAll(itemSelector)];
+    const items = [...container.querySelectorAll('.skill-row')];
 
     expect(items).toHaveLength(2);
     for (const item of items) {
@@ -546,27 +555,9 @@ describe.each([
   });
 });
 
-describe('Skill grid source summary', () => {
-  it('deduplicates five source kinds into two badges and an accessible overflow summary', () => {
-    const kinds = ['agents', 'cc-switch', 'custom', 'plugin', 'codex'] as const;
-    const skill = makeSkill({
-      sources: [
-        ...kinds.map((kind) => ({
-          kind,
-          root: `/${kind}`,
-          path: `/${kind}/skill-one/SKILL.md`,
-          healthy: true,
-          warnings: [],
-        })),
-        {
-          kind: 'codex',
-          root: '/codex-copy',
-          path: '/codex-copy/skill-one/SKILL.md',
-          healthy: true,
-          warnings: [],
-        },
-      ],
-    });
+describe('Skill grid card layout', () => {
+  it('omits source badges and renders tags after the prompt', () => {
+    const skill = makeSkill({ tagIds: ['one', 'two'] });
     const { container } = render(
       <SkillGrid
         skills={[skill]}
@@ -575,12 +566,12 @@ describe('Skill grid source summary', () => {
         onSelect={vi.fn()}
       />,
     );
+    const card = container.querySelector('.skill-card');
+    const tagRegion = card?.querySelector('.skill-tags');
 
-    expect(
-      [...container.querySelectorAll('.source-badge')].map((badge) => badge.textContent),
-    ).toEqual(['Codex', 'Agents']);
-    expect(screen.getByText('+3', { selector: '.source-overflow' })).toHaveAccessibleName(
-      '还有 3 个来源：CC Switch、插件、自定义',
-    );
+    expect(card?.querySelector('.source-badges')).not.toBeInTheDocument();
+    expect(tagRegion).toBeInTheDocument();
+    expect(tagRegion?.previousElementSibling).toHaveClass('prompt-preview');
+    expect(tagRegion?.nextElementSibling).toHaveClass('skill-item-button');
   });
 });

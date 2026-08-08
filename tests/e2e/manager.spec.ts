@@ -230,8 +230,11 @@ const expectSkillFieldsDoNotOverlap = async (
   viewport: { width: number; height: number },
 ): Promise<void> => {
   await expectVisibleBox(item);
+  const isCard = await item.evaluate((element) =>
+    element.classList.contains('skill-card'),
+  );
   const fields = [
-    item.locator('.source-badges'),
+    ...(isCard ? [] : [item.locator('.source-badges')]),
     item.locator('h2'),
     item.locator('.skill-description'),
     item.locator('.skill-tags'),
@@ -796,29 +799,20 @@ test.describe.serial('Skill Manager real browser workflow', () => {
     await page.goto('/');
     await expect(resultButtons(page)).toHaveCount(4);
 
-    const sharedSourceSummary = skillItem(page, sharedTitle).locator('.source-badges');
-    await expect(sharedSourceSummary.locator('.source-badge')).toHaveCount(2);
-    await expect(
-      sharedSourceSummary.getByLabel('还有 3 个来源：CC Switch、插件、自定义'),
-    ).toHaveText('+3');
-    const sharedSourceTokens = sharedSourceSummary.locator(
-      '.source-badge, .source-overflow',
-    );
-    await expect(sharedSourceTokens).toHaveCount(3);
-    const sharedCardHeader = skillItem(page, sharedTitle).locator(
-      '.skill-card-header',
-    );
-    await expectBoxWithin(
-      sharedSourceSummary,
-      sharedCardHeader,
-      { width: 1440, height: 900 },
-    );
-    for (let index = 0; index < 3; index += 1) {
-      await expectBoxWithin(sharedSourceTokens.nth(index), sharedCardHeader, {
-        width: 1440,
-        height: 900,
-      });
-    }
+    const sharedCard = skillItem(page, sharedTitle);
+    await expect(sharedCard.locator('.source-badges')).toHaveCount(0);
+    const cardAndTags = await Promise.all([
+      sharedCard.boundingBox(),
+      sharedCard.locator('.skill-tags').boundingBox(),
+    ]);
+    expect(cardAndTags[0]).not.toBeNull();
+    expect(cardAndTags[1]).not.toBeNull();
+    expect(
+      Math.abs(
+        cardAndTags[0]!.y + cardAndTags[0]!.height - 14
+          - (cardAndTags[1]!.y + cardAndTags[1]!.height),
+      ),
+    ).toBeLessThanOrEqual(1);
 
     const scrollRegion = page.locator('.tag-scroll-region');
     const scrollBefore = await page.evaluate(() => {

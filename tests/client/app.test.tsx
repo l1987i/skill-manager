@@ -359,7 +359,7 @@ describe('App inventory', () => {
     expectStableCounts();
   });
 
-  it('shows source badges, favorite and warning states, and compact scan warnings', async () => {
+  it('hides grid sources while keeping list sources, states, and compact scan warnings', async () => {
     const inventory = makeClientInventory({
       scan: {
         ...makeClientInventory().scan,
@@ -378,10 +378,14 @@ describe('App inventory', () => {
 
     await screen.findByText('PM Make');
     const results = screen.getByTestId('inventory-results');
-    expect(within(results).getByText('Codex')).toBeInTheDocument();
-    expect(within(results).getByText('Agents')).toBeInTheDocument();
+    expect(within(results).queryByText('Codex')).not.toBeInTheDocument();
+    expect(within(results).queryByText('Agents')).not.toBeInTheDocument();
     expect(screen.getByLabelText('PM Make 已收藏')).toBeInTheDocument();
     expect(screen.getByLabelText('Skill Review 有警告')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '列表视图' }));
+    const listResults = screen.getByTestId('inventory-results');
+    expect(within(listResults).getByText('Codex')).toBeInTheDocument();
+    expect(within(listResults).getByText('Agents')).toBeInTheDocument();
     expect(screen.getByText('2 个来源 · 2 个技能 · 1 个扫描提示')).toBeInTheDocument();
     expect(screen.queryByText('根目录不可用')).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: '扫描提示，1 项' }));
