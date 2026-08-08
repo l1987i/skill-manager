@@ -9,9 +9,12 @@ import {
   isLoopbackAddress,
 } from '../../src/server/app.js';
 import { scanRoots } from '../../src/server/scanner.js';
+import { UserStore } from '../../src/server/store.js';
+import { validateLiveInventory } from '../../scripts/verify-live-tags.js';
 import {
   createTestStore,
   createTestStoreHarness,
+  makeSkill,
   makeSnapshot,
   rawGet,
   TEST_TOKEN,
@@ -379,10 +382,10 @@ describe('skill manager scan composition', () => {
       .set('Host', '127.0.0.1:43127');
 
     expect(readOnly.status).toBe(200);
-    expect(readOnly.body.skills[0]).toMatchObject({
-      id: 'skill-one',
-      tagIds: [],
-    });
+    expect(readOnly.body.skills[0].id).toBe('skill-one');
+    expect(readOnly.body.skills[0].tagIds.length).toBeGreaterThanOrEqual(2);
+    expect(readOnly.body.skills[0].tagIds.length).toBeLessThanOrEqual(4);
+    expect(() => validateLiveInventory(readOnly.body)).not.toThrow();
     expect(await readFile(dataPath)).toEqual(before);
     expect(reconcile).not.toHaveBeenCalled();
 
@@ -394,6 +397,94 @@ describe('skill manager scan composition', () => {
     expect(normal.body.skills[0].tagIds.length).toBeGreaterThanOrEqual(2);
     expect(scan).toHaveBeenCalledTimes(2);
     expect(reconcile).toHaveBeenCalledTimes(1);
+    expect(await readFile(dataPath)).not.toEqual(before);
+  });
+
+  it('previews migrated zero and one-tag Skills without changing bytes before normal reconciliation', async () => {
+    const directory = await mkdtemp(path.join(os.tmpdir(), 'skill-api-v1-'));
+    const dataPath = path.join(directory, 'user-data.json');
+    const old = '2026-08-01T00:00:00.000Z';
+    const legacyState = (skillId: string, categoryId: string | null) => ({
+      skillId,
+      favorite: false,
+      categoryId,
+      note: '',
+      updatedAt: old,
+      firstSeenAt: old,
+      lastSeenAt: old,
+      missingSince: null,
+    });
+    await writeFile(
+      dataPath,
+      JSON.stringify({
+        version: 1,
+        categories: [
+          {
+            id: 'legacy-product',
+            name: '产品设计',
+            createdAt: old,
+            updatedAt: old,
+          },
+        ],
+        skills: {
+          'make-prd': legacyState('make-prd', 'legacy-product'),
+          'pm-make': legacyState('pm-make', null),
+        },
+        updatedAt: old,
+      }),
+    );
+    const store = new UserStore(dataPath, {
+      now: () => new Date('2026-08-07T00:00:00.000Z'),
+    });
+    await store.load();
+    const before = await readFile(dataPath);
+    const skills = [
+      makeSkill({ id: 'make-prd', canonicalName: 'make-prd' }),
+      makeSkill({ id: 'pm-make', canonicalName: 'pm-make' }),
+    ];
+    const snapshot = makeSnapshot({
+      skills,
+      roots: [
+        {
+          ...makeSnapshot().roots[0]!,
+          skillIds: skills.map(({ id }) => id),
+        },
+      ],
+    });
+    const scan = vi.fn(async () => snapshot);
+    const reconcile = vi.spyOn(store, 'reconcileSeenSkills');
+    const app = createApp({ token: TEST_TOKEN, roots: [], scan, store });
+
+    const readOnly = await request(app)
+      .get('/api/inventory/read-only')
+      .set('Host', '127.0.0.1:43127');
+
+    expect(readOnly.status).toBe(200);
+    expect(() => validateLiveInventory(readOnly.body)).not.toThrow();
+    expect(readOnly.body.skills).toHaveLength(2);
+    expect(
+      readOnly.body.skills.every(
+        ({ tagIds }: { tagIds: string[] }) =>
+          tagIds.length >= 2 && tagIds.length <= 4,
+      ),
+    ).toBe(true);
+    expect(readOnly.body.skills[0].tagIds).toContain('legacy-product');
+    expect(await readFile(dataPath)).toEqual(before);
+    expect(reconcile).not.toHaveBeenCalled();
+
+    const normal = await request(app)
+      .get('/api/inventory')
+      .set('Host', '127.0.0.1:43127');
+
+    expect(normal.status).toBe(200);
+    expect(scan).toHaveBeenCalledTimes(2);
+    expect(reconcile).toHaveBeenCalledTimes(1);
+    expect(normal.body.skills.map(({ tagIds }: { tagIds: string[] }) => tagIds))
+      .toEqual(
+        readOnly.body.skills.map(
+          ({ tagIds }: { tagIds: string[] }) => tagIds,
+        ),
+      );
     expect(await readFile(dataPath)).not.toEqual(before);
   });
 

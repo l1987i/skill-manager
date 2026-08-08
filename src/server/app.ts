@@ -341,7 +341,10 @@ export const createApp = (deps: AppDependencies): express.Express => {
     ) {
       throw new ScanFailure();
     }
-    return mergeInventory(scanned, await deps.store.load());
+    return mergeInventory(
+      scanned,
+      await deps.store.previewReconcileSeenSkills(scanned.skills),
+    );
   };
 
   const inventory = async (forceScan = false): Promise<InventoryResponse> => {

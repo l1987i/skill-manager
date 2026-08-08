@@ -654,6 +654,83 @@ describe('UserStore skill updates and one-time classification', () => {
     expect(tagIds.length).toBeLessThanOrEqual(4);
   });
 
+  it('previews migrated legacy tags with the exact formal reconciliation result without publishing', async () => {
+    const dataPath = await temporaryStorePath();
+    await writeFile(
+      dataPath,
+      JSON.stringify({
+        version: 1,
+        categories: [
+          {
+            id: 'legacy-product-design',
+            name: '产品设计',
+            createdAt: OLD,
+            updatedAt: OLD,
+          },
+        ],
+        skills: {
+          'make-prd': {
+            ...legacySkill('legacy-product-design'),
+            skillId: 'make-prd',
+          },
+        },
+        updatedAt: OLD,
+      }),
+    );
+    const store = new UserStore(dataPath, { now: () => new Date(NOW) });
+    const loaded = await store.load();
+    const before = await readFile(dataPath);
+
+    const preview = await store.previewReconcileSeenSkills([
+      makeSkill('make-prd'),
+    ]);
+
+    expect(preview.skills['make-prd']?.tagIds).toContain(
+      'legacy-product-design',
+    );
+    expect(preview.skills['make-prd']?.tagIds).not.toContain(
+      builtInTagId('product-design'),
+    );
+    expect(preview.skills['make-prd']?.tagIds.length).toBeGreaterThanOrEqual(2);
+    expect(preview.skills['make-prd']?.tagIds.length).toBeLessThanOrEqual(4);
+    expect(await readFile(dataPath)).toEqual(before);
+    expect(await store.load()).toEqual(loaded);
+
+    const persisted = await store.reconcileSeenSkills([makeSkill('make-prd')]);
+    expect(persisted.skills['make-prd']?.tagIds).toEqual(
+      preview.skills['make-prd']?.tagIds,
+    );
+  });
+
+  it('previews disabled rules with the exact formal result without reviving deleted tags', async () => {
+    const dataPath = await temporaryStorePath();
+    const store = new UserStore(dataPath, { now: () => new Date(NOW) });
+    await store.load();
+    await store.deleteTag(builtInTagId('writing'));
+    const loaded = await store.load();
+    const before = await readFile(dataPath);
+
+    const preview = await store.previewReconcileSeenSkills([
+      makeSkill('make-prd'),
+    ]);
+
+    expect(preview.disabledRuleKeys).toContain('writing');
+    expect(preview.tags.some(({ ruleKey }) => ruleKey === 'writing')).toBe(false);
+    expect(preview.skills['make-prd']?.tagIds).not.toContain(
+      builtInTagId('writing'),
+    );
+    expect(await readFile(dataPath)).toEqual(before);
+    expect(await store.load()).toEqual(loaded);
+
+    const persisted = await store.reconcileSeenSkills([makeSkill('make-prd')]);
+    expect(persisted.skills['make-prd']?.tagIds).toEqual(
+      preview.skills['make-prd']?.tagIds,
+    );
+    expect(persisted.tags.some(({ ruleKey }) => ruleKey === 'writing')).toBe(
+      false,
+    );
+  });
+
   it('does not recalculate initialized tags after manual changes or metadata updates', async () => {
     const dataPath = await temporaryStorePath();
     const store = new UserStore(dataPath);

@@ -261,52 +261,19 @@ export class UserStore {
     });
   }
 
+  async previewReconcileSeenSkills(
+    seenSkills: readonly SkillRecord[],
+  ): Promise<UserData> {
+    const data = cloneUserData(this.#loadedData());
+    return reconcileSeenSkillData(data, seenSkills, this.#timestamp(data));
+  }
+
   async reconcileSeenSkills(
     seenSkills: readonly SkillRecord[],
   ): Promise<UserData> {
-    return this.#mutate((data) => {
-      validateSeenSkills(seenSkills);
-      const now = this.#timestamp(data);
-      const ensured = ensureValidBuiltInTags(data, now);
-      data.tags = ensured.tags;
-      data.updatedAt = ensured.updatedAt;
-      const nowMs = Date.parse(now);
-      for (const [skillId, state] of Object.entries(data.skills)) {
-        if (
-          state.missingSince !== null &&
-          nowMs - Date.parse(state.missingSince) > MISSING_RETENTION_MS
-        ) {
-          delete data.skills[skillId];
-        }
-      }
-
-      const seen = new Map(seenSkills.map((skill) => [skill.id, skill]));
-      for (const [skillId, skill] of seen) {
-        const existing = Object.hasOwn(data.skills, skillId)
-          ? data.skills[skillId]
-          : undefined;
-        if (existing === undefined) {
-          const state = createSkillState(skillId, now);
-          initializeSkillTags(state, skill, data);
-          data.skills[skillId] = state;
-        } else {
-          existing.lastSeenAt = now;
-          existing.missingSince = null;
-          existing.updatedAt = now;
-          if (!existing.tagsInitialized) {
-            initializeSkillTags(existing, skill, data);
-          }
-        }
-      }
-      for (const state of Object.values(data.skills)) {
-        if (!seen.has(state.skillId) && state.missingSince === null) {
-          state.missingSince = now;
-          state.updatedAt = now;
-        }
-      }
-      data.updatedAt = now;
-      return data;
-    });
+    return this.#mutate((data) =>
+      reconcileSeenSkillData(data, seenSkills, this.#timestamp(data)),
+    );
   }
 
   #loadedData(): UserData {
@@ -676,6 +643,54 @@ function initializeSkillTags(
   }
   state.tagIds = merged;
   state.tagsInitialized = true;
+}
+
+function reconcileSeenSkillData(
+  data: UserData,
+  seenSkills: readonly SkillRecord[],
+  now: string,
+): UserData {
+  validateSeenSkills(seenSkills);
+  const ensured = ensureValidBuiltInTags(data, now);
+  data.tags = ensured.tags;
+  data.updatedAt = ensured.updatedAt;
+  const nowMs = Date.parse(now);
+  for (const [skillId, state] of Object.entries(data.skills)) {
+    if (
+      state.missingSince !== null &&
+      nowMs - Date.parse(state.missingSince) > MISSING_RETENTION_MS
+    ) {
+      delete data.skills[skillId];
+    }
+  }
+
+  const seen = new Map(seenSkills.map((skill) => [skill.id, skill]));
+  for (const [skillId, skill] of seen) {
+    const existing = Object.hasOwn(data.skills, skillId)
+      ? data.skills[skillId]
+      : undefined;
+    if (existing === undefined) {
+      const state = createSkillState(skillId, now);
+      initializeSkillTags(state, skill, data);
+      data.skills[skillId] = state;
+    } else {
+      existing.lastSeenAt = now;
+      existing.missingSince = null;
+      existing.updatedAt = now;
+      if (!existing.tagsInitialized) {
+        initializeSkillTags(existing, skill, data);
+      }
+    }
+  }
+  for (const state of Object.values(data.skills)) {
+    if (!seen.has(state.skillId) && state.missingSince === null) {
+      state.missingSince = now;
+      state.updatedAt = now;
+    }
+  }
+  data.updatedAt = now;
+  validateUserData(data);
+  return data;
 }
 
 function validateSeenSkills(
