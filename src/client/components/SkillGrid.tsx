@@ -18,6 +18,31 @@ const SOURCE_LABELS = {
   plugin: '插件',
   custom: '自定义',
 } as const;
+const SOURCE_ORDER = ['codex', 'agents', 'cc-switch', 'plugin', 'custom'] as const;
+
+const SourceSummary = ({ sources }: Pick<SkillRecord, 'sources'>) => {
+  const availableKinds = new Set(sources.map((source) => source.kind));
+  const kinds = SOURCE_ORDER.filter((kind) => availableKinds.has(kind));
+  const visibleKinds = kinds.slice(0, 2);
+  const hiddenKinds = kinds.slice(2);
+  const hiddenLabels = hiddenKinds.map((kind) => SOURCE_LABELS[kind]);
+  const overflowLabel = `还有 ${hiddenKinds.length} 个来源：${hiddenLabels.join('、')}`;
+
+  return (
+    <div className="source-badges">
+      {visibleKinds.map((kind) => (
+        <span className={`source-badge source-${kind}`} key={kind}>
+          {SOURCE_LABELS[kind]}
+        </span>
+      ))}
+      {hiddenKinds.length > 0 && (
+        <span className="source-overflow" aria-label={overflowLabel} title={overflowLabel}>
+          +{hiddenKinds.length}
+        </span>
+      )}
+    </div>
+  );
+};
 
 export const SkillGrid = ({ skills, tags, selectedSkillId, onSelect }: SkillGridProps) => (
   <ul className="skill-grid" data-testid="inventory-results" aria-label="技能">
@@ -27,13 +52,7 @@ export const SkillGrid = ({ skills, tags, selectedSkillId, onSelect }: SkillGrid
           className={`skill-card${selectedSkillId === skill.id ? ' is-selected' : ''}`}
         >
           <div className="skill-card-header">
-            <div className="source-badges">
-              {skill.sources.map((source) => (
-                <span className={`source-badge source-${source.kind}`} key={`${source.kind}:${source.path}`}>
-                  {SOURCE_LABELS[source.kind]}
-                </span>
-              ))}
-            </div>
+            <SourceSummary sources={skill.sources} />
             <div className="skill-state-icons">
               {skill.favorite && (
                 <Star

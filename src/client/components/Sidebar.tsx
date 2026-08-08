@@ -44,7 +44,7 @@ export const Sidebar = ({
   health,
   onHealthToggle,
 }: SidebarProps) => (
-  <aside className="sidebar">
+  <aside className={`sidebar tag-display-${tagDisplay}`}>
     <div className="sidebar-title">
       <Library aria-hidden="true" size={18} />
       <span>技能库</span>
@@ -82,7 +82,11 @@ export const Sidebar = ({
           <span aria-hidden="true">{counts.untagged}</span>
         </button>
       </div>
-      <div className="sidebar-section tag-nav" role="group" aria-label="标签筛选">
+      <div
+        className={`sidebar-section tag-nav is-${tagDisplay}`}
+        role="group"
+        aria-label="标签筛选"
+      >
         <div className="tag-section-header">
           <h2>标签</h2>
           <div className="tag-display-controls" role="group" aria-label="显示方式">

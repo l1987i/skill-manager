@@ -241,6 +241,18 @@ describe('Sidebar', () => {
     expect(onTagPrimary).toHaveBeenCalledWith('__proto__');
     expect(onTagToggle).not.toHaveBeenCalled();
   });
+
+  it('exposes the tag display mode as an explicit layout class', () => {
+    const { container, rerender } = render(<Sidebar {...sidebarProps} />);
+
+    expect(container.querySelector('.sidebar')).toHaveClass('tag-display-list');
+    expect(container.querySelector('.tag-nav')).toHaveClass('is-list');
+
+    rerender(<Sidebar {...sidebarProps} tagDisplay="chips" />);
+
+    expect(container.querySelector('.sidebar')).toHaveClass('tag-display-chips');
+    expect(container.querySelector('.tag-nav')).toHaveClass('is-chips');
+  });
 });
 
 describe('responsive tag layout contracts', () => {
@@ -294,8 +306,9 @@ describe('responsive tag layout contracts', () => {
       /@media \(max-width: 899px\)\s*\{[\s\S]*?\.tag-scroll-region\s*\{[^}]*min-height:\s*auto;[^}]*overflow-y:\s*visible;[^}]*overscroll-behavior-y:\s*auto;/u,
     );
     expect(clientStyles).toMatch(
-      /@media \(max-width: 899px\)\s*\{[\s\S]*?\.tag-nav:has\(\.tag-chip-list\)\s*\{[^}]*width:\s*calc\(100vw - 24px\);[^}]*max-width:\s*calc\(100vw - 24px\);/u,
+      /@media \(max-width: 899px\)\s*\{[\s\S]*?\.tag-nav\.is-chips\s*\{[^}]*width:\s*calc\(100vw - 24px\);[^}]*max-width:\s*calc\(100vw - 24px\);/u,
     );
+    expect(clientStyles).not.toMatch(/:has\(\.tag-chip-list\)/u);
     expect(clientStyles).toMatch(
       /@media \(max-width: 899px\)\s*\{[\s\S]*?\.tag-chip-list\s*\{[^}]*min-width:\s*0;[^}]*max-width:\s*100%;[^}]*overflow-x:\s*hidden;[^}]*flex-wrap:\s*wrap;/u,
     );
@@ -511,6 +524,45 @@ describe.each([
     );
     expect(items[1]?.querySelector('.skill-tags')).not.toHaveTextContent(
       'Codex',
+    );
+  });
+});
+
+describe('Skill grid source summary', () => {
+  it('deduplicates five source kinds into two badges and an accessible overflow summary', () => {
+    const kinds = ['agents', 'cc-switch', 'custom', 'plugin', 'codex'] as const;
+    const skill = makeSkill({
+      sources: [
+        ...kinds.map((kind) => ({
+          kind,
+          root: `/${kind}`,
+          path: `/${kind}/skill-one/SKILL.md`,
+          healthy: true,
+          warnings: [],
+        })),
+        {
+          kind: 'codex',
+          root: '/codex-copy',
+          path: '/codex-copy/skill-one/SKILL.md',
+          healthy: true,
+          warnings: [],
+        },
+      ],
+    });
+    const { container } = render(
+      <SkillGrid
+        skills={[skill]}
+        tags={displayTags}
+        selectedSkillId={null}
+        onSelect={vi.fn()}
+      />,
+    );
+
+    expect(
+      [...container.querySelectorAll('.source-badge')].map((badge) => badge.textContent),
+    ).toEqual(['Codex', 'Agents']);
+    expect(screen.getByText('+3', { selector: '.source-overflow' })).toHaveAccessibleName(
+      '还有 3 个来源：CC Switch、插件、自定义',
     );
   });
 });

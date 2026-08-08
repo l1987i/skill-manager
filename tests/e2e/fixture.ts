@@ -13,6 +13,9 @@ export const E2E_SCREENSHOT_DIRECTORY = path.resolve(
 export const E2E_ROOTS: ScanRootDescriptor[] = [
   { kind: 'codex', path: path.join(E2E_RUNTIME, 'codex') },
   { kind: 'agents', path: path.join(E2E_RUNTIME, 'agents') },
+  { kind: 'cc-switch', path: path.join(E2E_RUNTIME, 'cc-switch') },
+  { kind: 'plugin', path: path.join(E2E_RUNTIME, 'plugin') },
+  { kind: 'custom', path: path.join(E2E_RUNTIME, 'custom') },
 ];
 
 const writeSkill = async (
@@ -50,6 +53,9 @@ export const createE2eFixture = async (): Promise<void> => {
   await Promise.all([
     writeSkill(E2E_ROOTS[0]!.path, 'shared-workflow', sharedSkill, sharedOpenAi),
     writeSkill(E2E_ROOTS[1]!.path, 'shared-workflow', sharedSkill, sharedOpenAi),
+    writeSkill(E2E_ROOTS[2]!.path, 'shared-workflow', sharedSkill, sharedOpenAi),
+    writeSkill(E2E_ROOTS[3]!.path, 'shared-workflow', sharedSkill, sharedOpenAi),
+    writeSkill(E2E_ROOTS[4]!.path, 'shared-workflow', sharedSkill, sharedOpenAi),
     writeSkill(
       E2E_ROOTS[0]!.path,
       'generated-helper',

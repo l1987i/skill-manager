@@ -796,6 +796,30 @@ test.describe.serial('Skill Manager real browser workflow', () => {
     await page.goto('/');
     await expect(resultButtons(page)).toHaveCount(4);
 
+    const sharedSourceSummary = skillItem(page, sharedTitle).locator('.source-badges');
+    await expect(sharedSourceSummary.locator('.source-badge')).toHaveCount(2);
+    await expect(
+      sharedSourceSummary.getByLabel('还有 3 个来源：CC Switch、插件、自定义'),
+    ).toHaveText('+3');
+    const sharedSourceTokens = sharedSourceSummary.locator(
+      '.source-badge, .source-overflow',
+    );
+    await expect(sharedSourceTokens).toHaveCount(3);
+    const sharedCardHeader = skillItem(page, sharedTitle).locator(
+      '.skill-card-header',
+    );
+    await expectBoxWithin(
+      sharedSourceSummary,
+      sharedCardHeader,
+      { width: 1440, height: 900 },
+    );
+    for (let index = 0; index < 3; index += 1) {
+      await expectBoxWithin(sharedSourceTokens.nth(index), sharedCardHeader, {
+        width: 1440,
+        height: 900,
+      });
+    }
+
     const scrollRegion = page.locator('.tag-scroll-region');
     const scrollBefore = await page.evaluate(() => {
       const region = document.querySelector<HTMLElement>('.tag-scroll-region')!;

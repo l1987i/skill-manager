@@ -544,7 +544,8 @@ textarea:focus-visible {
   gap: 5px;
 }
 
-.source-badge {
+.source-badge,
+.source-overflow {
   display: inline-flex;
   align-items: center;
   max-width: 100%;
@@ -559,6 +560,23 @@ textarea:focus-visible {
   line-height: 1;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.skill-card .source-badges {
+  flex-wrap: nowrap;
+  overflow: hidden;
+}
+
+.skill-card .source-badge {
+  flex: 0 1 auto;
+}
+
+.source-overflow {
+  flex: 0 0 auto;
+  border-color: #d4d8de;
+  background: #f1f3f5;
+  color: #747980;
+  font-variant-numeric: tabular-nums;
 }
 
 .skill-tags {
@@ -1315,7 +1333,7 @@ textarea:focus-visible {
     overscroll-behavior-x: contain;
   }
 
-  .sidebar nav:has(.tag-chip-list) {
+  .sidebar.tag-display-chips nav {
     flex-wrap: wrap;
     overflow-x: hidden;
   }
@@ -1377,7 +1395,7 @@ textarea:focus-visible {
     padding: 0;
   }
 
-  .tag-nav:has(.tag-chip-list) {
+  .tag-nav.is-chips {
     display: grid;
     flex: 1 0 100%;
     grid-template-columns: minmax(0, 1fr);
@@ -1389,12 +1407,12 @@ textarea:focus-visible {
     overflow: hidden;
   }
 
-  .tag-nav:has(.tag-chip-list) .tag-section-header,
-  .tag-nav:has(.tag-chip-list) .tag-scroll-region {
+  .tag-nav.is-chips .tag-section-header,
+  .tag-nav.is-chips .tag-scroll-region {
     width: 100%;
   }
 
-  .tag-nav:has(.tag-chip-list) .tag-scroll-region {
+  .tag-nav.is-chips .tag-scroll-region {
     min-width: 0;
   }
 
