@@ -1,4 +1,4 @@
-import { Grid2X2, List, RefreshCw, Search } from 'lucide-react';
+import { ChevronDown, Grid2X2, List, RefreshCw, Search } from 'lucide-react';
 
 import type { SourceKind } from '../../shared/types.js';
 import type { HealthFilter, InventoryCounts, ViewMode } from '../inventory.js';
@@ -44,40 +44,54 @@ export const Toolbar = ({
         onChange={(event) => onQueryChange(event.currentTarget.value)}
       />
     </label>
-    <select
-      aria-label="工具栏来源筛选"
-      value={source ?? 'all'}
-      onChange={(event) => {
-        const value = event.currentTarget.value;
-        onSourceChange(value === 'all' ? null : (value as SourceKind));
-      }}
-    >
-      <option value="all">全部来源（{counts.all}）</option>
-      <option value="codex">Codex（{counts.sources.codex}）</option>
-      <option value="agents">Agents（{counts.sources.agents}）</option>
-      <option value="cc-switch">
-        CC Switch（{counts.sources['cc-switch']}）
-      </option>
-      <option value="plugin">插件（{counts.sources.plugin}）</option>
-      <option value="custom">自定义（{counts.sources.custom}）</option>
-    </select>
-    <select
-      aria-label="工具栏状态筛选"
-      value={health.length === 1 ? health[0] : health.length > 1 ? 'multiple' : 'all'}
-      onChange={(event) => {
-        const value = event.currentTarget.value;
-        onHealthChange(
-          value === 'healthy' || value === 'warning'
-            ? [value]
-            : [],
-        );
-      }}
-    >
-      <option value="all">全部状态</option>
-      {health.length > 1 && <option value="multiple">多个状态</option>}
-      <option value="healthy">正常</option>
-      <option value="warning">有警告</option>
-    </select>
+    <span className="toolbar-select">
+      <select
+        aria-label="工具栏来源筛选"
+        value={source ?? 'all'}
+        onChange={(event) => {
+          const value = event.currentTarget.value;
+          onSourceChange(value === 'all' ? null : (value as SourceKind));
+        }}
+      >
+        <option value="all">全部来源（{counts.all}）</option>
+        <option value="codex">Codex（{counts.sources.codex}）</option>
+        <option value="agents">Agents（{counts.sources.agents}）</option>
+        <option value="cc-switch">
+          CC Switch（{counts.sources['cc-switch']}）
+        </option>
+        <option value="plugin">插件（{counts.sources.plugin}）</option>
+        <option value="custom">自定义（{counts.sources.custom}）</option>
+      </select>
+      <ChevronDown
+        className="toolbar-select-icon"
+        aria-hidden="true"
+        size={16}
+      />
+    </span>
+    <span className="toolbar-select">
+      <select
+        aria-label="工具栏状态筛选"
+        value={health.length === 1 ? health[0] : health.length > 1 ? 'multiple' : 'all'}
+        onChange={(event) => {
+          const value = event.currentTarget.value;
+          onHealthChange(
+            value === 'healthy' || value === 'warning'
+              ? [value]
+              : [],
+          );
+        }}
+      >
+        <option value="all">全部状态</option>
+        {health.length > 1 && <option value="multiple">多个状态</option>}
+        <option value="healthy">正常</option>
+        <option value="warning">有警告</option>
+      </select>
+      <ChevronDown
+        className="toolbar-select-icon"
+        aria-hidden="true"
+        size={16}
+      />
+    </span>
     <button
       type="button"
       className="rescan-button"

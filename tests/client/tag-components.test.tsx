@@ -397,6 +397,15 @@ const toolbarProps = {
 };
 
 describe('Toolbar', () => {
+  it('positions both dropdown icons away from the right edge', () => {
+    const { container } = render(<Toolbar {...toolbarProps} />);
+
+    expect(container.querySelectorAll('.toolbar-select-icon')).toHaveLength(2);
+    expect(clientStyles).toMatch(
+      /\.toolbar-select-icon\s*\{[^}]*right:\s*14px;/u,
+    );
+  });
+
   it('uses a single source selector without a multiple option', () => {
     const { rerender } = render(<Toolbar {...toolbarProps} />);
     const sourceSelect = screen.getByRole('combobox', {

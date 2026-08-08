@@ -381,10 +381,28 @@ textarea:focus-visible {
 }
 
 .toolbar select {
+  width: 100%;
   max-width: 160px;
   padding: 0 38px 0 10px;
   border-radius: 6px;
+  appearance: none;
   font-size: 12px;
+}
+
+.toolbar-select {
+  position: relative;
+  display: inline-grid;
+  flex: 0 1 auto;
+  max-width: 160px;
+}
+
+.toolbar-select-icon {
+  position: absolute;
+  top: 50%;
+  right: 14px;
+  color: #4e535a;
+  pointer-events: none;
+  transform: translateY(-50%);
 }
 
 .rescan-button {
@@ -1489,6 +1507,10 @@ textarea:focus-visible {
   }
 
   .toolbar select {
+    max-width: none;
+  }
+
+  .toolbar-select {
     flex: 1 1 112px;
     max-width: none;
   }
