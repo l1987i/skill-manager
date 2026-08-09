@@ -586,7 +586,7 @@ textarea:focus-visible {
 }
 
 .skill-card:hover {
-  border-color: var(--color-text-tertiary);
+  border-color: #c3c3c3;
   box-shadow: 0 2px 8px rgb(13 13 13 / 6%);
 }
 

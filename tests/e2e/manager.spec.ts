@@ -314,6 +314,12 @@ const expectFirstVisibleGridCardContract = async (page: Page): Promise<void> => 
     padding: '16px',
     tagsBottomAligned: true,
   });
+
+  await card.hover();
+  await expect
+    .poll(() => card.evaluate((element) => getComputedStyle(element).borderColor))
+    .toBe('rgb(195, 195, 195)');
+  await page.mouse.move(0, 0);
 };
 
 const expectEqualGridCards = async (
