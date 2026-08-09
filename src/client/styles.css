@@ -624,7 +624,7 @@ textarea:focus-visible {
 
 .source-overflow {
   flex: 0 0 auto;
-  color: var(--color-text-tertiary);
+  color: var(--color-text-secondary);
   font-variant-numeric: tabular-nums;
 }
 
@@ -661,7 +661,7 @@ textarea:focus-visible {
 
 .tag-overflow {
   flex: 0 0 auto;
-  color: var(--color-text-tertiary);
+  color: var(--color-text-secondary);
   font-variant-numeric: tabular-nums;
 }
 

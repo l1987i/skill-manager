@@ -506,6 +506,10 @@ test.describe.serial('Skill Manager real browser workflow', () => {
     await expectFirstVisibleGridCardContract(page);
     await expect(sharedCard.locator('.tag-badge')).toHaveCount(3);
     await expect(sharedCard.locator('.tag-overflow')).toHaveText('+1');
+    await expect(sharedCard.locator('.tag-overflow')).toHaveCSS(
+      'color',
+      'rgb(98, 98, 98)',
+    );
     await expectSkillFieldsDoNotOverlap(sharedCard, {
       width: 1440,
       height: 900,
