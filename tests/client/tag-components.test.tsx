@@ -16,16 +16,39 @@ const clientStyles = readFileSync('src/client/styles.css', 'utf8');
 describe('workspace chrome CSS contracts', () => {
   it('uses the approved OpenAI-inspired visual tokens without legacy blue', () => {
     for (const token of [
+      '--skill-card-height: 216px;',
       '--color-primary: #10a37f;',
+      '--color-primary-hover: #2eb08c;',
+      '--color-primary-active: #067d64;',
+      '--color-primary-soft: #cce3da;',
+      '--color-primary-text: #003029;',
+      '--color-ink: #0d0d0d;',
       '--color-text: #2a2a2a;',
+      '--color-text-secondary: #626262;',
+      '--color-text-tertiary: #929292;',
+      '--color-container: #ffffff;',
       '--color-layout: #f5f5f5;',
+      '--color-fill: #f0f0f0;',
+      '--color-fill-subtle: #fafafa;',
       '--color-border: #dbdbdb;',
+      '--color-border-subtle: #f0f0f0;',
+      '--color-error: #d9363d;',
+      '--color-error-soft: #fff2f0;',
+      '--color-warning: #d48806;',
       '--control-height: 28px;',
+      '--control-height-lg: 32px;',
+      '--radius-small: 5px;',
       '--radius-standard: 8px;',
+      '--motion-fast: 100ms;',
+      '--motion-mid: 200ms;',
+      '--ease-standard: cubic-bezier(0.645, 0.045, 0.355, 1);',
+      'font-family: Inter, system-ui, -apple-system, "Segoe UI", "Helvetica Neue", Arial, sans-serif;',
     ]) {
       expect(clientStyles).toContain(token);
     }
     expect(clientStyles).not.toContain('#1769d2');
+    expect(clientStyles).not.toContain('--radius-compact');
+    expect(clientStyles).not.toContain('--motion-standard');
   });
 
   it('uses the normalized header and sidebar dimensions', () => {
