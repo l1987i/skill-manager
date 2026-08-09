@@ -13,6 +13,61 @@ import type { SkillRecord, Tag } from '../../src/shared/types.js';
 
 const clientStyles = readFileSync('src/client/styles.css', 'utf8');
 
+describe('workspace chrome CSS contracts', () => {
+  it('uses the approved OpenAI-inspired visual tokens without legacy blue', () => {
+    for (const token of [
+      '--color-primary: #10a37f;',
+      '--color-text: #2a2a2a;',
+      '--color-layout: #f5f5f5;',
+      '--color-border: #dbdbdb;',
+      '--control-height: 28px;',
+      '--radius-standard: 8px;',
+    ]) {
+      expect(clientStyles).toContain(token);
+    }
+    expect(clientStyles).not.toContain('#1769d2');
+  });
+
+  it('uses the normalized header and sidebar dimensions', () => {
+    expect(clientStyles).toMatch(
+      /\.app-header\s*\{[^}]*min-height:\s*52px;/u,
+    );
+    expect(clientStyles).toMatch(
+      /\.app-shell\s*\{[^}]*min-height:\s*calc\(100vh - 52px\);/u,
+    );
+    expect(clientStyles).toMatch(
+      /\.sidebar-section button\s*\{[^}]*min-height:\s*var\(--control-height-lg\);/u,
+    );
+  });
+
+  it('keeps selected tag counts in the secondary text color', () => {
+    expect(clientStyles).toMatch(
+      /\.sidebar-section\.tag-nav \.tag-filter-chip\[aria-pressed="true"\] > span:last-child\s*\{[^}]*color:\s*var\(--color-text-secondary\);/u,
+    );
+  });
+
+  it('uses the normalized sticky toolbar and dominant search control', () => {
+    expect(clientStyles).toMatch(
+      /\.toolbar\s*\{[^}]*top:\s*52px;[^}]*min-height:\s*48px;/u,
+    );
+    expect(clientStyles).toMatch(
+      /\.search-control\s*\{[^}]*height:\s*var\(--control-height-lg\);/u,
+    );
+  });
+
+  it('uses error and warning semantics without tinted alert surfaces', () => {
+    expect(clientStyles).toMatch(
+      /\[role="alert"\]\s*\{[^}]*border-left:\s*3px solid var\(--color-error\);[^}]*background:\s*var\(--color-container\);/u,
+    );
+    expect(clientStyles).toMatch(
+      /\.health-badge\.warning\s*\{[^}]*border-color:\s*var\(--color-warning\);/u,
+    );
+    expect(clientStyles).toMatch(
+      /\.scan-notice-details\s*\{[^}]*border-left:\s*3px solid var\(--color-warning\);[^}]*background:\s*var\(--color-container\);/u,
+    );
+  });
+});
+
 const makeTag = (id: string, name: string): Tag => ({
   id,
   name,
@@ -258,7 +313,7 @@ describe('Sidebar', () => {
 describe('responsive tag layout contracts', () => {
   it('gives only the desktop tag region ownership of vertical scrolling', () => {
     expect(clientStyles).toMatch(
-      /@media \(min-width: 900px\)\s*\{[\s\S]*?\.sidebar\s*\{[^}]*height:\s*calc\(100vh - 54px\);[^}]*overflow:\s*hidden;/u,
+      /@media \(min-width: 900px\)\s*\{[\s\S]*?\.sidebar\s*\{[^}]*height:\s*calc\(100vh - 52px\);[^}]*overflow:\s*hidden;/u,
     );
     expect(clientStyles).toMatch(
       /@media \(min-width: 900px\)\s*\{[\s\S]*?\.sidebar nav\s*\{[^}]*display:\s*grid;[^}]*grid-template-rows:\s*auto minmax\(0, 1fr\) auto;[^}]*min-height:\s*0;/u,
@@ -294,10 +349,10 @@ describe('responsive tag layout contracts', () => {
 
   it('renders tag chips with filled default and selected states', () => {
     expect(clientStyles).toMatch(
-      /\.sidebar-section\.tag-nav \.tag-filter-chip\s*\{[^}]*border:\s*1px solid #d7dbe0;[^}]*background:\s*#eef1f4;/u,
+      /\.sidebar-section\.tag-nav \.tag-filter-chip\s*\{[^}]*border:\s*1px solid var\(--color-border-subtle\);[^}]*background:\s*var\(--color-fill\);/u,
     );
     expect(clientStyles).toMatch(
-      /\.sidebar-section\.tag-nav \.tag-filter-chip\[aria-pressed="true"\]\s*\{[^}]*border-color:\s*#9fc0eb;[^}]*background:\s*#e2edfc;/u,
+      /\.sidebar-section\.tag-nav \.tag-filter-chip\[aria-pressed="true"\]\s*\{[^}]*border-color:\s*var\(--color-primary\);[^}]*background:\s*var\(--color-primary-soft\);/u,
     );
   });
 
@@ -324,7 +379,7 @@ describe('responsive tag layout contracts', () => {
   });
 
   it('uses one fixed card height for every responsive grid', () => {
-    expect(clientStyles).toMatch(/--skill-card-height:\s*224px;/u);
+    expect(clientStyles).toMatch(/--skill-card-height:\s*216px;/u);
     expect(clientStyles).toMatch(
       /\.skill-grid\s*\{[^}]*grid-auto-rows:\s*var\(--skill-card-height\);/u,
     );
