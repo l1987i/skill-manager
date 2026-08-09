@@ -220,6 +220,100 @@ const expectBoxWithin = async (
   expect(innerBox!.y + innerBox!.height).toBeLessThanOrEqual(viewport.height);
 };
 
+const expectDetailPanelContract = async (
+  detail: Locator,
+  viewport: { width: number; height: number },
+): Promise<void> => {
+  const header = detail.locator('.detail-header');
+  const scrollRegion = detail.locator('.detail-scroll-region');
+  const footer = detail.locator('.detail-footer');
+  const [headerBefore, footerBefore] = await Promise.all([
+    header.boundingBox(),
+    footer.boundingBox(),
+  ]);
+  expect(headerBefore).not.toBeNull();
+  expect(footerBefore).not.toBeNull();
+
+  const contract = await detail.evaluate((panel) => {
+    const panelStyle = getComputedStyle(panel);
+    const body = panel.querySelector<HTMLElement>('.detail-scroll-region')!;
+    const chip = panel.querySelector<HTMLElement>('.detail-tag-chip')!;
+    const headerElement = panel.querySelector<HTMLElement>('.detail-header')!;
+    const footerElement = panel.querySelector<HTMLElement>('.detail-footer')!;
+    return {
+      bodyOverflowX: getComputedStyle(body).overflowX,
+      bodyOverflowY: getComputedStyle(body).overflowY,
+      bodyOverscrollY: getComputedStyle(body).overscrollBehaviorY,
+      chipBackground: getComputedStyle(chip).backgroundColor,
+      clientWidth: panel.clientWidth,
+      footerHeight: footerElement.getBoundingClientRect().height,
+      gridRows: panelStyle.gridTemplateRows.split(' '),
+      headerHeight: headerElement.getBoundingClientRect().height,
+      height: panel.getBoundingClientRect().height,
+      scrollWidth: panel.scrollWidth,
+    };
+  });
+  expect(contract.gridRows[0]).toBe('52px');
+  expect(contract.gridRows.at(-1)).toBe('56px');
+  expect(contract.headerHeight).toBe(52);
+  expect(contract.footerHeight).toBe(56);
+  expect(contract.height).toBe(
+    viewport.width <= 949 ? viewport.height : viewport.height - 52,
+  );
+  expect(contract.bodyOverflowX).toBe('hidden');
+  expect(contract.bodyOverflowY).toBe('auto');
+  expect(contract.bodyOverscrollY).toBe('contain');
+  expect(contract.chipBackground).toBe('rgb(240, 240, 240)');
+  expect(contract.scrollWidth).toBeLessThanOrEqual(contract.clientWidth);
+
+  const scrollState = await scrollRegion.evaluate((element) => {
+    element.scrollTop = element.scrollHeight;
+    return {
+      clientHeight: element.clientHeight,
+      scrollHeight: element.scrollHeight,
+      scrollTop: element.scrollTop,
+    };
+  });
+  expect(scrollState.scrollHeight).toBeGreaterThan(scrollState.clientHeight);
+  expect(scrollState.scrollTop).toBeGreaterThan(0);
+  const [headerAfter, footerAfter] = await Promise.all([
+    header.boundingBox(),
+    footer.boundingBox(),
+  ]);
+  expect(Math.abs(headerAfter!.y - headerBefore!.y)).toBeLessThanOrEqual(1);
+  expect(Math.abs(footerAfter!.y - footerBefore!.y)).toBeLessThanOrEqual(1);
+  await expectBoxWithin(header, detail, viewport);
+  await expectBoxWithin(footer, detail, viewport);
+  for (const button of await footer.getByRole('button').all()) {
+    await expectBoxWithin(button, footer, viewport);
+  }
+};
+
+const expectTagDialogContract = async (
+  dialog: Locator,
+  viewport: { width: number; height: number },
+): Promise<void> => {
+  const contract = await dialog.evaluate((element) => {
+    const style = getComputedStyle(element);
+    const list = element.querySelector<HTMLElement>('.tag-list')!;
+    return {
+      borderRadius: style.borderRadius,
+      clientWidth: element.clientWidth,
+      listOverflowY: getComputedStyle(list).overflowY,
+      overflow: style.overflow,
+      scrollWidth: element.scrollWidth,
+    };
+  });
+  expect(contract.borderRadius).toBe('8px');
+  expect(contract.overflow).toBe('hidden');
+  expect(contract.listOverflowY).toBe('auto');
+  expect(contract.scrollWidth).toBeLessThanOrEqual(contract.clientWidth);
+  await expectBoxWithin(dialog.locator('.dialog-header'), dialog, viewport);
+  await expectBoxWithin(dialog.locator('.tag-list'), dialog, viewport);
+  await expectBoxWithin(dialog.locator('.new-tag-form'), dialog, viewport);
+  await expectNonblankLayout(dialog.page());
+};
+
 const skillItem = (page: Page, title: string): Locator =>
   page
     .locator('.skill-card, .skill-row')
@@ -691,6 +785,7 @@ test.describe.serial('Skill Manager real browser workflow', () => {
     await expect(detail.getByText('shared-workflow', { exact: true })).toBeVisible();
     await expect(detail.getByText('作者编写', { exact: true })).toBeVisible();
     await expectNoOverlap(page.getByRole('region', { name: '技能清单' }), detail);
+    await expectDetailPanelContract(detail, { width: 1440, height: 900 });
 
     await detail.getByRole('button', { name: `收藏 ${sharedTitle}` }).click();
     const persistedFavorite = detail.getByRole('button', {
@@ -711,6 +806,7 @@ test.describe.serial('Skill Manager real browser workflow', () => {
     await expect(tagDialog.getByText(longCustomTag, { exact: true })).toBeVisible();
     await newTag.fill('Temporary');
     await tagDialog.getByRole('button', { name: '新建标签' }).click();
+    await expectTagDialogContract(tagDialog, { width: 1440, height: 900 });
 
     await tagDialog.getByRole('button', { name: `编辑 ${longCustomTag}` }).click();
     const renameInput = tagDialog.getByRole('textbox', {
@@ -727,15 +823,14 @@ test.describe.serial('Skill Manager real browser workflow', () => {
     await expect(tagOpener).toBeFocused();
 
     detail = page.getByLabel(`${sharedTitle} 详情`);
-    const tagSearch = detail.getByRole('searchbox', { name: '搜索标签' });
-    const tagChoices = detail.getByRole('group', { name: '选择标签' });
+    await detail.getByRole('button', { name: '添加标签' }).click();
+    const tagSearch = detail.getByRole('searchbox', { name: '搜索未选标签' });
+    const tagChoices = detail.getByRole('group', { name: '添加标签菜单' });
     await tagSearch.fill('Research');
-    await tagChoices.getByRole('checkbox', { name: 'Research' }).check();
+    await tagChoices.getByRole('button', { name: '添加标签 Research' }).click();
     await tagSearch.fill('Temporary');
-    await tagChoices.getByRole('checkbox', { name: 'Temporary' }).check();
-    await tagSearch.fill('Codex');
-    await expect(tagChoices.getByRole('checkbox', { name: 'Codex' })).toBeChecked();
-    await tagChoices.getByRole('checkbox', { name: 'Codex' }).uncheck();
+    await tagChoices.getByRole('button', { name: '添加标签 Temporary' }).click();
+    await detail.getByRole('button', { name: '移除标签 Codex' }).click();
     await tagSearch.fill('tag-that-does-not-exist');
     await expect(tagChoices.getByRole('status')).toHaveText('没有匹配的标签');
     await tagSearch.fill('');
@@ -786,25 +881,17 @@ test.describe.serial('Skill Manager real browser workflow', () => {
       detail.getByRole('button', { name: `取消收藏 ${sharedTitle}` }),
     ).toHaveAttribute('aria-pressed', 'true');
     await expect(
-      detail.getByRole('group', { name: '选择标签' }).getByRole('checkbox', {
-        name: 'Research',
-      }),
-    ).toBeChecked();
+      detail.getByRole('button', { name: '移除标签 Research' }),
+    ).toBeVisible();
     await expect(
-      detail.getByRole('group', { name: '选择标签' }).getByRole('checkbox', {
-        name: '产品设计',
-      }),
-    ).toBeChecked();
+      detail.getByRole('button', { name: '移除标签 产品设计' }),
+    ).toBeVisible();
     await expect(
-      detail.getByRole('group', { name: '选择标签' }).getByRole('checkbox', {
-        name: 'Temporary',
-      }),
-    ).toBeChecked();
+      detail.getByRole('button', { name: '移除标签 Temporary' }),
+    ).toBeVisible();
     await expect(
-      detail.getByRole('group', { name: '选择标签' }).getByRole('checkbox', {
-        name: 'Codex',
-      }),
-    ).not.toBeChecked();
+      detail.getByRole('button', { name: '移除标签 Codex' }),
+    ).toHaveCount(0);
 
     await detail.getByRole('button', { name: '关闭详情' }).click();
     await search.fill('');
@@ -827,19 +914,13 @@ test.describe.serial('Skill Manager real browser workflow', () => {
       detail.getByRole('button', { name: `取消收藏 ${sharedTitle}` }),
     ).toHaveAttribute('aria-pressed', 'true');
     await expect(
-      detail.getByRole('group', { name: '选择标签' }).getByRole('checkbox', {
-        name: 'Research',
-      }),
-    ).toBeChecked();
+      detail.getByRole('button', { name: '移除标签 Research' }),
+    ).toBeVisible();
     await expect(
-      detail.getByRole('group', { name: '选择标签' }).getByRole('checkbox', {
-        name: '产品设计',
-      }),
-    ).toBeChecked();
+      detail.getByRole('button', { name: '移除标签 产品设计' }),
+    ).toBeVisible();
     await expect(
-      detail.getByRole('group', { name: '选择标签' }).getByRole('checkbox', {
-        name: 'Temporary',
-      }),
+      detail.getByRole('button', { name: '移除标签 Temporary' }),
     ).toHaveCount(0);
 
     await detail.getByRole('button', { name: '关闭详情' }).click();
@@ -849,15 +930,11 @@ test.describe.serial('Skill Manager real browser workflow', () => {
     await page.getByRole('button', { name: sharedTitle }).click();
     detail = page.getByLabel(`${sharedTitle} 详情`);
     await expect(
-      detail.getByRole('group', { name: '选择标签' }).getByRole('checkbox', {
-        name: 'Codex',
-      }),
-    ).not.toBeChecked();
+      detail.getByRole('button', { name: '移除标签 Codex' }),
+    ).toHaveCount(0);
     await expect(
-      detail.getByRole('group', { name: '选择标签' }).getByRole('checkbox', {
-        name: 'Research',
-      }),
-    ).toBeChecked();
+      detail.getByRole('button', { name: '移除标签 Research' }),
+    ).toBeVisible();
     await detail.getByRole('button', { name: '关闭详情' }).click();
 
     await page.getByRole('button', { name: /扫描提示，2 项/ }).click();
@@ -1119,14 +1196,52 @@ test.describe.serial('Skill Manager real browser workflow', () => {
       hasText: mobileLongTag,
     });
     await expect(mobileTagRow).toBeVisible();
+    await expectTagDialogContract(tagDialog, viewport);
     await mobileTagRow.evaluate((element) =>
       element.scrollIntoView({ block: 'center' }),
     );
+    for (const button of await mobileTagRow.getByRole('button').all()) {
+      await expectBoxWithin(button, tagDialog, viewport);
+    }
     await expectNonblankLayout(page);
     await screenshotAndExpectPixels(
       page,
       'skill-manager-mobile-390x844-tags.png',
     );
+
+    const constrainedViewport = { width: 390, height: 360 };
+    await page.setViewportSize(constrainedViewport);
+    const dialogHeader = tagDialog.locator('.dialog-header');
+    const dialogFooter = tagDialog.locator('.new-tag-form');
+    const tagList = tagDialog.locator('.tag-list');
+    const [dialogHeaderBefore, dialogFooterBefore] = await Promise.all([
+      dialogHeader.boundingBox(),
+      dialogFooter.boundingBox(),
+    ]);
+    const listScrollState = await tagList.evaluate((element) => {
+      element.scrollTop = element.scrollHeight;
+      return {
+        clientHeight: element.clientHeight,
+        scrollHeight: element.scrollHeight,
+        scrollTop: element.scrollTop,
+      };
+    });
+    expect(listScrollState.scrollHeight).toBeGreaterThan(
+      listScrollState.clientHeight,
+    );
+    expect(listScrollState.scrollTop).toBeGreaterThan(0);
+    const [dialogHeaderAfter, dialogFooterAfter] = await Promise.all([
+      dialogHeader.boundingBox(),
+      dialogFooter.boundingBox(),
+    ]);
+    expect(
+      Math.abs(dialogHeaderAfter!.y - dialogHeaderBefore!.y),
+    ).toBeLessThanOrEqual(1);
+    expect(
+      Math.abs(dialogFooterAfter!.y - dialogFooterBefore!.y),
+    ).toBeLessThanOrEqual(1);
+    await expectTagDialogContract(tagDialog, constrainedViewport);
+    await page.setViewportSize(viewport);
 
     await tagDialog.getByRole('button', { name: `删除 ${mobileLongTag}` }).click();
     await expect(
@@ -1146,23 +1261,29 @@ test.describe.serial('Skill Manager real browser workflow', () => {
     await expectVisibleBox(detail);
     await expect(detail.getByRole('button', { name: '关闭详情' })).toBeFocused();
     await expectSkillFieldsDoNotOverlap(row, viewport);
-    const tagSearch = detail.getByRole('searchbox', { name: '搜索标签' });
-    await tagSearch.fill('Research');
-    const researchCheckbox = detail
-      .getByRole('group', { name: '选择标签' })
-      .getByRole('checkbox', { name: 'Research' });
-    if (!(await researchCheckbox.isChecked())) {
-      await researchCheckbox.check();
+    await expectDetailPanelContract(detail, viewport);
+    const researchChip = detail.getByRole('button', {
+      name: '移除标签 Research',
+    });
+    if ((await researchChip.count()) === 0) {
+      await detail.getByRole('button', { name: '添加标签' }).click();
+      const tagSearch = detail.getByRole('searchbox', { name: '搜索未选标签' });
+      await tagSearch.fill('Research');
+      await detail.getByRole('button', { name: '添加标签 Research' }).click();
       await detail.getByRole('button', { name: '保存' }).click();
     }
-    await expect(researchCheckbox).toBeChecked();
-    await tagSearch.fill('');
+    await expect(researchChip).toBeVisible();
+    const addTagButton = detail.getByRole('button', { name: '添加标签' });
+    if ((await addTagButton.getAttribute('aria-expanded')) !== 'true') {
+      await addTagButton.click();
+    }
+    await detail.getByRole('searchbox', { name: '搜索未选标签' }).fill('');
     const inventoryAfterResponse = await page.request.get('/api/inventory');
     expect(inventoryAfterResponse.ok()).toBe(true);
     const inventoryAfter = (await inventoryAfterResponse.json()) as InventoryResponse;
-    await expect(
-      detail.getByRole('group', { name: '选择标签' }).getByRole('checkbox'),
-    ).toHaveCount(inventoryAfter.tags.length);
+    const selectedTagCount = await detail.locator('.detail-tag-chip').count();
+    const availableTagCount = await detail.locator('.detail-tag-option').count();
+    expect(selectedTagCount + availableTagCount).toBe(inventoryAfter.tags.length);
     await expectNonblankLayout(page);
     await screenshotAndExpectPixels(
       page,

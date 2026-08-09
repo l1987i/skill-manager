@@ -426,13 +426,25 @@ describe('DetailPanel tag editing', () => {
 
   it('keeps only the panel body scrollable and groups footer actions', () => {
     expect(clientStyles).toMatch(
-      /\.detail-panel\s*\{[^}]*display:\s*grid;[^}]*grid-template-rows:\s*auto minmax\(0, 1fr\) auto;[^}]*overflow:\s*hidden;/u,
+      /\.detail-panel\s*\{[^}]*display:\s*grid;[^}]*grid-template-rows:\s*52px minmax\(0, 1fr\) 56px;[^}]*overflow:\s*hidden;/u,
     );
     expect(clientStyles).toMatch(
-      /\.detail-scroll-region\s*\{[^}]*min-height:\s*0;[^}]*overflow-y:\s*auto;/u,
+      /\.detail-scroll-region\s*\{[^}]*min-height:\s*0;[^}]*overflow-y:\s*auto;[^}]*overscroll-behavior-y:\s*contain;/u,
     );
     expect(clientStyles).toMatch(
       /\.detail-footer\s*\{[^}]*justify-content:\s*space-between;/u,
+    );
+    expect(clientStyles).toMatch(
+      /\.detail-header\s*\{[^}]*height:\s*52px;[^}]*padding:\s*0 16px;/u,
+    );
+    expect(clientStyles).toMatch(
+      /\.detail-footer\s*\{[^}]*height:\s*56px;[^}]*padding:\s*0 16px;/u,
+    );
+    expect(clientStyles).toMatch(
+      /\.detail-tag-chip\s*\{[^}]*background:\s*var\(--color-fill\);/u,
+    );
+    expect(clientStyles).toMatch(
+      /\.detail-footer \.form-actions button\[type="submit"\]\s*\{[^}]*background:\s*var\(--color-primary-active\);[^}]*color:\s*#ffffff;/u,
     );
   });
 });
@@ -450,6 +462,15 @@ const dialogProps = {
 };
 
 describe('TagDialog', () => {
+  it('uses a contained standard-radius dialog with a scrollable tag body', () => {
+    expect(clientStyles).toMatch(
+      /\.tag-dialog\s*\{[^}]*display:\s*grid;[^}]*overflow:\s*hidden;[^}]*border-radius:\s*var\(--radius-standard\);/u,
+    );
+    expect(clientStyles).toMatch(
+      /\.tag-list\s*\{[^}]*min-height:\s*0;[^}]*overflow-y:\s*auto;/u,
+    );
+  });
+
   it('creates and renames trimmed tag names and reorders the complete id list', async () => {
     const onCreate = vi.fn(async () => true);
     const onRename = vi.fn(async () => true);
