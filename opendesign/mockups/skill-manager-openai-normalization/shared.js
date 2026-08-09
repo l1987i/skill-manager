@@ -64,6 +64,7 @@
 
   const detail = document.querySelector('.detail-panel');
   if (!detail) return;
+  document.querySelector('.detail-backdrop')?.addEventListener('click', closeReference);
   const detailMedia = window.matchMedia('(max-width: 949px)');
   const detailBackground = [
     document.querySelector('.app-header'),
