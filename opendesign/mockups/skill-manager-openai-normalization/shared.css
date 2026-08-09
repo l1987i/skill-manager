@@ -290,7 +290,7 @@ img.icon {
   border-radius: var(--od-radius-sm);
   background: transparent;
   color: var(--od-color-text-secondary);
-  font-size: 13px;
+  font-size: var(--od-font-size-body);
   text-align: left;
 }
 
@@ -495,7 +495,7 @@ img.icon {
   border: 0;
   outline: 0;
   background: transparent;
-  font-size: 13px;
+  font-size: var(--od-font-size-body);
 }
 
 .toolbar-select {
@@ -636,7 +636,7 @@ img.icon {
   overflow: hidden;
   color: var(--od-color-text-tertiary);
   font-family: var(--od-font-mono);
-  font-size: 11px;
+  font-size: var(--od-font-size-sm);
   line-height: 1.5;
   overflow-wrap: anywhere;
   -webkit-box-orient: vertical;
@@ -839,7 +839,7 @@ img.icon {
 .meta-path {
   color: var(--od-color-text-tertiary);
   font-family: var(--od-font-mono);
-  font-size: 11px;
+  font-size: var(--od-font-size-sm);
 }
 
 .detail-description {
@@ -885,7 +885,7 @@ img.icon {
 
 .warning-message {
   color: #8a5700;
-  font-size: 11px;
+  font-size: var(--od-font-size-sm);
 }
 
 .full-prompt {
@@ -898,7 +898,7 @@ img.icon {
   background: var(--od-color-fill-subtle);
   color: var(--od-color-text);
   font-family: var(--od-font-mono);
-  font-size: 11px;
+  font-size: var(--od-font-size-sm);
   line-height: 1.55;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
@@ -1350,7 +1350,7 @@ textarea {
   }
 
   .sidebar-region h2 {
-    font-size: 11px;
+    font-size: var(--od-font-size-sm);
   }
 
   .tag-region-header {
@@ -1377,12 +1377,7 @@ textarea {
   }
 
   .tag-list li {
-    grid-template-columns: minmax(0, 1fr) 56px repeat(2, 32px);
-  }
-
-  .tag-list li .move-up,
-  .tag-list li .move-down {
-    display: none;
+    grid-template-columns: minmax(0, 1fr) 54px repeat(4, 32px);
   }
 
   .dialog-header,
