@@ -280,6 +280,42 @@ const expectStableTagRegionHeight = async (item: Locator): Promise<void> => {
   expect(Math.max(...heights) - Math.min(...heights)).toBeLessThanOrEqual(1);
 };
 
+const expectFirstVisibleGridCardContract = async (page: Page): Promise<void> => {
+  const card = page.locator('.skill-card:visible').first();
+  await expectVisibleBox(card);
+  await expect(card.locator('.source-badges')).toHaveCount(0);
+
+  const contract = await card.evaluate((element) => {
+    const cardBox = element.getBoundingClientRect();
+    const cardStyle = getComputedStyle(element);
+    const tags = element.querySelector<HTMLElement>('.skill-tags')!;
+    const tagsBox = tags.getBoundingClientRect();
+    const expectedTagsBottomInset =
+      Number.parseFloat(cardStyle.paddingBottom) +
+      Number.parseFloat(cardStyle.borderBottomWidth);
+    return {
+      backgroundColor: cardStyle.backgroundColor,
+      borderColor: cardStyle.borderColor,
+      borderRadius: cardStyle.borderRadius,
+      borderWidth: cardStyle.borderWidth,
+      height: cardBox.height,
+      padding: cardStyle.padding,
+      tagsBottomAligned:
+        Math.abs(cardBox.bottom - tagsBox.bottom - expectedTagsBottomInset) <= 0.5,
+    };
+  });
+
+  expect(contract).toEqual({
+    backgroundColor: 'rgb(255, 255, 255)',
+    borderColor: 'rgb(219, 219, 219)',
+    borderRadius: '8px',
+    borderWidth: '1px',
+    height: 216,
+    padding: '16px',
+    tagsBottomAligned: true,
+  });
+};
+
 const expectEqualGridCards = async (
   page: Page,
   viewport: { width: number; height: number },
@@ -377,6 +413,37 @@ const expectLongListRowLayout = async (
     lineClamp: '2',
     wraps: 'anywhere',
   });
+
+  const listLayout = await page.locator('.skill-list').evaluate((element) => {
+    const listBox = element.getBoundingClientRect();
+    const rows = [...element.querySelectorAll<HTMLElement>('.skill-row')];
+    return {
+      backgroundColor: getComputedStyle(element).backgroundColor,
+      clientWidth: element.clientWidth,
+      rows: rows.map((listRow) => {
+        const rowBox = listRow.getBoundingClientRect();
+        return {
+          borderRadius: getComputedStyle(listRow).borderRadius,
+          clientWidth: listRow.clientWidth,
+          leftInset: rowBox.left - listBox.left,
+          minHeight: Number.parseFloat(getComputedStyle(listRow).minHeight),
+          rightInset: listBox.right - rowBox.right,
+          scrollWidth: listRow.scrollWidth,
+        };
+      }),
+      scrollWidth: element.scrollWidth,
+    };
+  });
+  expect(listLayout.backgroundColor).toBe('rgb(255, 255, 255)');
+  expect(listLayout.scrollWidth).toBeLessThanOrEqual(listLayout.clientWidth);
+  expect(listLayout.rows).toHaveLength(1);
+  for (const listRow of listLayout.rows) {
+    expect(listRow.borderRadius).toBe('0px');
+    expect(listRow.minHeight).toBe(64);
+    expect(listRow.scrollWidth).toBeLessThanOrEqual(listRow.clientWidth);
+    expect(listRow.leftInset).toBeGreaterThanOrEqual(0);
+    expect(listRow.rightInset).toBeGreaterThanOrEqual(0);
+  }
 };
 
 const resultButtons = (page: Page): Locator =>
@@ -430,6 +497,7 @@ test.describe.serial('Skill Manager real browser workflow', () => {
     await expectCatalogSnapshot(page, catalogSnapshot);
 
     const sharedCard = skillItem(page, sharedTitle);
+    await expectFirstVisibleGridCardContract(page);
     await expect(sharedCard.locator('.tag-badge')).toHaveCount(3);
     await expect(sharedCard.locator('.tag-overflow')).toHaveText('+1');
     await expectSkillFieldsDoNotOverlap(sharedCard, {
@@ -809,7 +877,7 @@ test.describe.serial('Skill Manager real browser workflow', () => {
     expect(cardAndTags[1]).not.toBeNull();
     expect(
       Math.abs(
-        cardAndTags[0]!.y + cardAndTags[0]!.height - 14
+        cardAndTags[0]!.y + cardAndTags[0]!.height - 16
           - (cardAndTags[1]!.y + cardAndTags[1]!.height),
       ),
     ).toBeLessThanOrEqual(1);
