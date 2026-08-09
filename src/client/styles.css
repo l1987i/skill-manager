@@ -1209,6 +1209,10 @@ textarea:focus-visible {
   color: var(--color-text);
 }
 
+.detail-tag-chip > button:focus-visible {
+  outline-color: var(--color-primary-active);
+}
+
 .detail-tag-add {
   gap: 4px;
   padding: 0 7px;

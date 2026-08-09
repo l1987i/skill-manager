@@ -276,6 +276,28 @@ const expectDetailPanelContract = async (
   });
   expect(scrollState.scrollHeight).toBeGreaterThan(scrollState.clientHeight);
   expect(scrollState.scrollTop).toBeGreaterThan(0);
+  const chipRemoveButton = detail.locator('.detail-tag-chip > button').first();
+  const chipButtonBeforeFocus = await chipRemoveButton.boundingBox();
+  expect(chipButtonBeforeFocus).not.toBeNull();
+  await chipRemoveButton.focus();
+  await detail.page().keyboard.press('Tab');
+  await detail.page().keyboard.press('Shift+Tab');
+  await expect(chipRemoveButton).toBeFocused();
+  const chipFocus = await chipRemoveButton.evaluate((button) => {
+    const style = getComputedStyle(button);
+    return {
+      outlineColor: style.outlineColor,
+      outlineStyle: style.outlineStyle,
+      outlineWidth: style.outlineWidth,
+    };
+  });
+  expect(chipFocus).toEqual({
+    outlineColor: 'rgb(6, 125, 100)',
+    outlineStyle: 'solid',
+    outlineWidth: '2px',
+  });
+  const chipButtonAfterFocus = await chipRemoveButton.boundingBox();
+  expect(chipButtonAfterFocus).toEqual(chipButtonBeforeFocus);
   const [headerAfter, footerAfter] = await Promise.all([
     header.boundingBox(),
     footer.boundingBox(),
