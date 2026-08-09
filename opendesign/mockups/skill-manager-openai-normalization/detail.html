@@ -1,0 +1,236 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>技能管理器 - 技能详情</title>
+    <link rel="stylesheet" href="shared.css" />
+  </head>
+  <body>
+    <header class="app-header">
+      <div class="header-primary">
+        <h1>技能管理器</h1>
+        <a class="manage-tags-button" href="tag-dialog.html" aria-label="管理标签">
+          <img class="icon" src="assets/tags.svg" alt="" />
+          管理标签
+        </a>
+      </div>
+      <div class="header-secondary">
+        <p class="header-summary">5 个来源 · 24 个技能 · 2 个扫描提示</p>
+        <nav class="preview-nav" aria-label="评审页面">
+          <a href="grid.html">网格</a>
+          <a href="list.html">列表</a>
+          <a href="detail.html" aria-current="page">详情</a>
+          <a href="tag-dialog.html">标签</a>
+        </nav>
+      </div>
+    </header>
+
+    <div class="workspace-shell with-detail">
+      <aside class="sidebar" aria-label="技能库筛选">
+        <div class="sidebar-title">
+          <img class="icon" src="assets/library.svg" alt="" />
+          <span>技能库</span>
+        </div>
+        <nav aria-label="技能库">
+          <section class="sidebar-region collection-region" aria-label="集合">
+            <button class="sidebar-row" type="button" aria-current="page" aria-label="全部技能，24 项">
+              <img class="icon" src="assets/library.svg" alt="" />
+              <span class="row-label">全部技能</span>
+              <span class="sidebar-count" aria-hidden="true">24</span>
+            </button>
+            <button class="sidebar-row" type="button" aria-label="收藏，5 项">
+              <img class="icon" src="assets/star.svg" alt="" />
+              <span class="row-label">收藏</span>
+              <span class="sidebar-count" aria-hidden="true">5</span>
+            </button>
+            <button class="sidebar-row" type="button" aria-label="无标签，3 项">
+              <img class="icon" src="assets/inbox.svg" alt="" />
+              <span class="row-label">无标签</span>
+              <span class="sidebar-count" aria-hidden="true">3</span>
+            </button>
+          </section>
+
+          <section class="sidebar-region tag-region" aria-labelledby="detail-tag-filter-title">
+            <div class="tag-region-header">
+              <h2 id="detail-tag-filter-title">标签</h2>
+              <div class="tag-mode" role="group" aria-label="标签显示方式">
+                <button type="button" aria-label="列表样式" title="列表样式" aria-pressed="false">
+                  <img class="icon" src="assets/list.svg" alt="" />
+                </button>
+                <button type="button" aria-label="标签样式" title="标签样式" aria-pressed="true">
+                  <img class="icon" src="assets/tags.svg" alt="" />
+                </button>
+              </div>
+            </div>
+            <div class="tag-scroll">
+              <div class="tag-chip-list">
+                <button class="tag-filter" type="button" aria-pressed="true" aria-label="产品设计，8 项">产品设计 <span class="tag-filter-count">8</span></button>
+                <button class="tag-filter" type="button" aria-pressed="false" aria-label="需求分析，6 项">需求分析 <span class="tag-filter-count">6</span></button>
+                <button class="tag-filter" type="button" aria-pressed="false" aria-label="写作，7 项">写作 <span class="tag-filter-count">7</span></button>
+                <button class="tag-filter" type="button" aria-pressed="false" aria-label="文档，9 项">文档 <span class="tag-filter-count">9</span></button>
+                <button class="tag-filter" type="button" aria-pressed="false" aria-label="视频，3 项">视频 <span class="tag-filter-count">3</span></button>
+                <button class="tag-filter" type="button" aria-pressed="false" aria-label="Obsidian，4 项">Obsidian <span class="tag-filter-count">4</span></button>
+                <button class="tag-filter" type="button" aria-pressed="false" aria-label="自动化，5 项">自动化 <span class="tag-filter-count">5</span></button>
+                <button class="tag-filter" type="button" aria-pressed="false" aria-label="知识管理，4 项">知识管理 <span class="tag-filter-count">4</span></button>
+              </div>
+            </div>
+          </section>
+
+          <section class="sidebar-region status-region" aria-label="状态筛选">
+            <h2>状态</h2>
+            <button class="sidebar-row" type="button" aria-pressed="false" aria-label="正常，21 项">
+              <img class="icon" src="assets/circle-check.svg" alt="" />
+              <span class="row-label">正常</span>
+              <span class="sidebar-count">21</span>
+            </button>
+            <button class="sidebar-row" type="button" aria-pressed="false" aria-label="有警告，3 项">
+              <img class="icon" src="assets/circle-alert.svg" alt="" />
+              <span class="row-label">有警告</span>
+              <span class="sidebar-count">3</span>
+            </button>
+          </section>
+        </nav>
+      </aside>
+
+      <main class="inventory-pane" aria-label="技能清单">
+        <form class="toolbar" aria-label="技能筛选工具栏">
+          <label class="search-control">
+            <img class="icon" src="assets/search.svg" alt="" />
+            <span class="sr-only">搜索技能</span>
+            <input type="search" aria-label="搜索技能" placeholder="搜索技能、描述或提示词" />
+          </label>
+          <label class="toolbar-select source-select">
+            <span class="sr-only">来源筛选</span>
+            <select aria-label="来源筛选"><option>全部来源（24）</option><option>Codex（9）</option><option>CC Switch（8）</option></select>
+          </label>
+          <label class="toolbar-select status-select">
+            <span class="sr-only">状态筛选</span>
+            <select aria-label="状态筛选"><option>全部状态</option><option>正常</option><option>有警告</option></select>
+          </label>
+          <button class="toolbar-button" type="button" aria-label="重新扫描" title="请先保存或取消当前修改后再扫描" disabled>
+            <img class="icon" src="assets/refresh-cw.svg" alt="" />
+            重新扫描
+          </button>
+          <div class="segmented" role="group" aria-label="视图方式">
+            <button type="button" aria-label="网格视图" title="网格视图" aria-pressed="true"><img class="icon" src="assets/grid-2x2.svg" alt="" /></button>
+            <button type="button" aria-label="列表视图" title="列表视图" aria-pressed="false"><img class="icon" src="assets/list.svg" alt="" /></button>
+          </div>
+        </form>
+
+        <ul class="skill-grid" aria-label="技能网格">
+          <li>
+            <article class="skill-card is-selected" tabindex="0" aria-label="PM-Make，已选中">
+              <div class="card-heading"><h2 title="PM-Make">PM-Make</h2><div class="card-states"><span class="status-label favorite">已收藏</span></div></div>
+              <p class="skill-description" title="快速把粗略产品想法定型成清晰、可严谨表述的产品构思。">快速把粗略产品想法定型成清晰、可严谨表述的产品构思。</p>
+              <p class="prompt-preview" title="用于产品构思、MVP 定义、用户场景梳理与方案定型。">用于产品构思、MVP 定义、用户场景梳理与方案定型。</p>
+              <div class="skill-tags"><span class="tag-chip">产品设计</span><span class="tag-chip">需求分析</span></div>
+            </article>
+          </li>
+          <li>
+            <article class="skill-card" tabindex="0" aria-label="Make-PRD，有警告">
+              <div class="card-heading"><h2 title="Make-PRD">Make-PRD</h2><div class="card-states"><span class="status-label warning">警告</span></div></div>
+              <p class="skill-description" title="根据已定型的产品描述分模块生成并持续追加 PRD 文档。">根据已定型的产品描述分模块生成并持续追加 PRD 文档。</p>
+              <p class="prompt-preview" title="先确认模块边界，再生成可审阅、可继续追加的需求文档。">先确认模块边界，再生成可审阅、可继续追加的需求文档。</p>
+              <div class="skill-tags"><span class="tag-chip">产品设计</span><span class="tag-chip">文档</span></div>
+            </article>
+          </li>
+          <li>
+            <article class="skill-card" tabindex="0" aria-label="weekly-report-generator">
+              <div class="card-heading"><h2 title="weekly-report-generator">weekly-report-generator</h2><div class="card-states"></div></div>
+              <p class="skill-description" title="统一生成个人、团队和项目周报，并按项目主线优先级组织阶段信息。">统一生成个人、团队和项目周报，并按项目主线优先级组织阶段信息。</p>
+              <p class="prompt-preview" title="读取本周记录，提取完成事项、风险与下周计划。">读取本周记录，提取完成事项、风险与下周计划。</p>
+              <div class="skill-tags"><span class="tag-chip">写作</span><span class="tag-chip">文档</span><span class="tag-overflow">+3</span></div>
+            </article>
+          </li>
+          <li>
+            <article class="skill-card" tabindex="0" aria-label="update-docs-from-thread">
+              <div class="card-heading"><h2 title="update-docs-from-thread">update-docs-from-thread</h2><div class="card-states"></div></div>
+              <p class="skill-description" title="从当前任务中提取已确认的结论，并按白名单保存到项目草稿。">从当前任务中提取已确认的结论，并按白名单保存到项目草稿。</p>
+              <p class="prompt-preview" title="先展示确认清单，再仅写入用户批准的标题和内容。">先展示确认清单，再仅写入用户批准的标题和内容。</p>
+              <div class="skill-tags"><span class="tag-chip">文档</span><span class="tag-chip">自动化</span></div>
+            </article>
+          </li>
+          <li>
+            <article class="skill-card" tabindex="0" aria-label="video-to-subtitle-summary，有警告">
+              <div class="card-heading"><h2 title="video-to-subtitle-summary">video-to-subtitle-summary</h2><div class="card-states"><span class="status-label warning">警告</span></div></div>
+              <p class="skill-description" title="从短视频链接或本地媒体文件生成字幕与结构化摘要。">从短视频链接或本地媒体文件生成字幕与结构化摘要。</p>
+              <p class="prompt-preview" title="识别媒体来源，提取语音，输出带时间轴字幕和内容摘要。">识别媒体来源，提取语音，输出带时间轴字幕和内容摘要。</p>
+              <div class="skill-tags"><span class="tag-chip">视频</span><span class="tag-chip">自动化</span></div>
+            </article>
+          </li>
+          <li>
+            <article class="skill-card" tabindex="0" aria-label="obsidian-markdown">
+              <div class="card-heading"><h2 title="obsidian-markdown">obsidian-markdown</h2><div class="card-states"></div></div>
+              <p class="skill-description" title="创建和编辑支持双链、嵌入、Callout 与属性的 Obsidian Markdown。">创建和编辑支持双链、嵌入、Callout 与属性的 Obsidian Markdown。</p>
+              <p class="prompt-preview" title="保留 Obsidian 语法与既有目录约定。">保留 Obsidian 语法与既有目录约定。</p>
+              <div class="skill-tags"><span class="tag-chip">Obsidian</span><span class="tag-chip">知识管理</span></div>
+            </article>
+          </li>
+        </ul>
+      </main>
+
+      <button class="detail-backdrop" type="button" aria-label="关闭详情"></button>
+      <aside class="detail-panel" aria-label="PM-Make 详情">
+        <header class="detail-header">
+          <h2 title="PM-Make">PM-Make</h2>
+          <a class="icon-button" href="grid.html" aria-label="关闭详情" title="关闭详情"><img class="icon" src="assets/x.svg" alt="" /></a>
+        </header>
+
+        <div class="detail-body">
+          <section class="detail-section" aria-label="基本信息">
+            <p class="canonical-name">PM-Make</p>
+            <p class="detail-description">快速帮助产品经理把粗略产品想法定型成清晰、可严谨表述的产品构思。</p>
+          </section>
+
+          <section class="detail-section" aria-labelledby="detail-source-title">
+            <h3 id="detail-source-title">来源</h3>
+            <div class="source-meta">
+              <span class="source-badge">CC Switch</span>
+              <span class="health-badge">正常</span>
+              <code class="meta-path">/Users/chandashi/.cc-switch/skills/PM-Make/SKILL.md</code>
+            </div>
+          </section>
+
+          <section class="detail-section" aria-labelledby="detail-prompt-title">
+            <div class="detail-section-heading">
+              <h3 id="detail-prompt-title">提示词</h3>
+              <span class="prompt-kind">作者编写</span>
+              <button class="icon-button" type="button" aria-label="复制提示词" title="复制提示词"><img class="icon" src="assets/copy.svg" alt="" /></button>
+            </div>
+            <pre class="full-prompt">用于产品构思、需求澄清、MVP 定义、用户场景梳理、JTBD 分析、信息架构和产品方案定型。先明确用户与核心问题，再收敛边界。</pre>
+          </section>
+
+          <section class="detail-section" aria-labelledby="detail-settings-title">
+            <h3 id="detail-settings-title">个人设置</h3>
+            <div class="detail-form">
+              <div class="detail-field">
+                <span class="field-label">标签</span>
+                <div class="detail-tags" role="group" aria-label="已选标签">
+                  <span class="removable-tag"><span>产品设计</span><button type="button" aria-label="移除标签 产品设计"><img class="icon" src="assets/x.svg" alt="" /></button></span>
+                  <span class="removable-tag"><span>需求分析</span><button type="button" aria-label="移除标签 需求分析"><img class="icon" src="assets/x.svg" alt="" /></button></span>
+                  <button class="add-tag is-focus-preview" type="button" aria-label="添加标签"><img class="icon" src="assets/plus.svg" alt="" />添加标签</button>
+                </div>
+              </div>
+              <label class="detail-field">
+                <span class="field-label">备注</span>
+                <textarea aria-label="备注">适合在产品想法还比较粗糙、需要快速收敛边界时使用。</textarea>
+              </label>
+            </div>
+          </section>
+        </div>
+
+        <footer class="detail-footer">
+          <button class="favorite-control" type="button" aria-pressed="true" aria-label="取消收藏 PM-Make">
+            <img class="icon" src="assets/star.svg" alt="" />
+            已收藏
+          </button>
+          <div class="form-actions">
+            <a class="button-secondary" href="grid.html">关闭</a>
+            <button class="button-primary" type="button">保存</button>
+          </div>
+        </footer>
+      </aside>
+    </div>
+  </body>
+</html>

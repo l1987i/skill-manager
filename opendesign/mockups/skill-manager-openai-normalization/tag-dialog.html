@@ -1,0 +1,166 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>技能管理器 - 管理标签</title>
+    <link rel="stylesheet" href="shared.css" />
+  </head>
+  <body>
+    <header class="app-header">
+      <div class="header-primary">
+        <h1>技能管理器</h1>
+        <a class="manage-tags-button" href="tag-dialog.html" aria-label="管理标签">
+          <img class="icon" src="assets/tags.svg" alt="" />
+          管理标签
+        </a>
+      </div>
+      <div class="header-secondary">
+        <p class="header-summary">5 个来源 · 24 个技能 · 2 个扫描提示</p>
+        <nav class="preview-nav" aria-label="评审页面">
+          <a href="grid.html">网格</a>
+          <a href="list.html">列表</a>
+          <a href="detail.html">详情</a>
+          <a href="tag-dialog.html" aria-current="page">标签</a>
+        </nav>
+      </div>
+    </header>
+
+    <div class="workspace-shell">
+      <aside class="sidebar" aria-label="技能库筛选">
+        <div class="sidebar-title"><img class="icon" src="assets/library.svg" alt="" /><span>技能库</span></div>
+        <nav aria-label="技能库">
+          <section class="sidebar-region collection-region" aria-label="集合">
+            <button class="sidebar-row" type="button" aria-current="page" aria-label="全部技能，24 项"><img class="icon" src="assets/library.svg" alt="" /><span class="row-label">全部技能</span><span class="sidebar-count">24</span></button>
+            <button class="sidebar-row" type="button" aria-label="收藏，5 项"><img class="icon" src="assets/star.svg" alt="" /><span class="row-label">收藏</span><span class="sidebar-count">5</span></button>
+            <button class="sidebar-row" type="button" aria-label="无标签，3 项"><img class="icon" src="assets/inbox.svg" alt="" /><span class="row-label">无标签</span><span class="sidebar-count">3</span></button>
+          </section>
+
+          <section class="sidebar-region tag-region" aria-labelledby="dialog-tag-filter-title">
+            <div class="tag-region-header">
+              <h2 id="dialog-tag-filter-title">标签</h2>
+              <div class="tag-mode" role="group" aria-label="标签显示方式">
+                <button type="button" aria-label="列表样式" title="列表样式" aria-pressed="false"><img class="icon" src="assets/list.svg" alt="" /></button>
+                <button type="button" aria-label="标签样式" title="标签样式" aria-pressed="true"><img class="icon" src="assets/tags.svg" alt="" /></button>
+              </div>
+            </div>
+            <div class="tag-scroll">
+              <div class="tag-chip-list">
+                <button class="tag-filter" type="button" aria-pressed="true">产品设计 <span class="tag-filter-count">8</span></button>
+                <button class="tag-filter" type="button" aria-pressed="false">需求分析 <span class="tag-filter-count">6</span></button>
+                <button class="tag-filter" type="button" aria-pressed="false">写作 <span class="tag-filter-count">7</span></button>
+                <button class="tag-filter" type="button" aria-pressed="false">文档 <span class="tag-filter-count">9</span></button>
+                <button class="tag-filter" type="button" aria-pressed="false">视频 <span class="tag-filter-count">3</span></button>
+                <button class="tag-filter" type="button" aria-pressed="false">Obsidian <span class="tag-filter-count">4</span></button>
+                <button class="tag-filter" type="button" aria-pressed="false">自动化 <span class="tag-filter-count">5</span></button>
+              </div>
+            </div>
+          </section>
+
+          <section class="sidebar-region status-region" aria-label="状态筛选">
+            <h2>状态</h2>
+            <button class="sidebar-row" type="button" aria-pressed="false"><img class="icon" src="assets/circle-check.svg" alt="" /><span class="row-label">正常</span><span class="sidebar-count">21</span></button>
+            <button class="sidebar-row" type="button" aria-pressed="false"><img class="icon" src="assets/circle-alert.svg" alt="" /><span class="row-label">有警告</span><span class="sidebar-count">3</span></button>
+          </section>
+        </nav>
+      </aside>
+
+      <main class="inventory-pane" aria-label="技能清单">
+        <form class="toolbar" aria-label="技能筛选工具栏">
+          <label class="search-control"><img class="icon" src="assets/search.svg" alt="" /><span class="sr-only">搜索技能</span><input type="search" aria-label="搜索技能" placeholder="搜索技能、描述或提示词" /></label>
+          <label class="toolbar-select source-select"><span class="sr-only">来源筛选</span><select aria-label="来源筛选"><option>全部来源（24）</option><option>Codex（9）</option><option>CC Switch（8）</option></select></label>
+          <label class="toolbar-select status-select"><span class="sr-only">状态筛选</span><select aria-label="状态筛选"><option>全部状态</option><option>正常</option><option>有警告</option></select></label>
+          <button class="toolbar-button" type="button" aria-label="重新扫描" disabled><img class="icon" src="assets/refresh-cw.svg" alt="" />重新扫描</button>
+          <div class="segmented" role="group" aria-label="视图方式">
+            <button type="button" aria-label="网格视图" title="网格视图" aria-pressed="true"><img class="icon" src="assets/grid-2x2.svg" alt="" /></button>
+            <button type="button" aria-label="列表视图" title="列表视图" aria-pressed="false"><img class="icon" src="assets/list.svg" alt="" /></button>
+          </div>
+        </form>
+
+        <ul class="skill-grid" aria-label="技能网格">
+          <li><article class="skill-card is-selected" tabindex="0" aria-label="PM-Make，已选中"><div class="card-heading"><h2 title="PM-Make">PM-Make</h2><div class="card-states"><span class="status-label favorite">已收藏</span></div></div><p class="skill-description">快速把粗略产品想法定型成清晰、可严谨表述的产品构思。</p><p class="prompt-preview">用于产品构思、MVP 定义、用户场景梳理与方案定型。</p><div class="skill-tags"><span class="tag-chip">产品设计</span><span class="tag-chip">需求分析</span></div></article></li>
+          <li><article class="skill-card" tabindex="0" aria-label="Make-PRD，有警告"><div class="card-heading"><h2 title="Make-PRD">Make-PRD</h2><div class="card-states"><span class="status-label warning">警告</span></div></div><p class="skill-description">根据已定型的产品描述分模块生成并持续追加 PRD 文档。</p><p class="prompt-preview">先确认模块边界，再生成可审阅、可继续追加的需求文档。</p><div class="skill-tags"><span class="tag-chip">产品设计</span><span class="tag-chip">文档</span></div></article></li>
+          <li><article class="skill-card" tabindex="0" aria-label="weekly-report-generator"><div class="card-heading"><h2 title="weekly-report-generator">weekly-report-generator</h2><div class="card-states"></div></div><p class="skill-description">统一生成个人、团队和项目周报，并按项目主线优先级组织阶段信息。</p><p class="prompt-preview">读取本周记录，提取完成事项、风险与下周计划。</p><div class="skill-tags"><span class="tag-chip">写作</span><span class="tag-chip">文档</span><span class="tag-overflow">+3</span></div></article></li>
+          <li><article class="skill-card" tabindex="0" aria-label="update-docs-from-thread"><div class="card-heading"><h2 title="update-docs-from-thread">update-docs-from-thread</h2><div class="card-states"></div></div><p class="skill-description">从当前任务中提取已确认的结论，并按白名单保存到项目草稿。</p><p class="prompt-preview">先展示确认清单，再仅写入用户批准的标题和内容。</p><div class="skill-tags"><span class="tag-chip">文档</span><span class="tag-chip">自动化</span></div></article></li>
+          <li><article class="skill-card" tabindex="0" aria-label="video-to-subtitle-summary，有警告"><div class="card-heading"><h2 title="video-to-subtitle-summary">video-to-subtitle-summary</h2><div class="card-states"><span class="status-label warning">警告</span></div></div><p class="skill-description">从短视频链接或本地媒体文件生成字幕与结构化摘要。</p><p class="prompt-preview">识别媒体来源，提取语音，输出带时间轴字幕和内容摘要。</p><div class="skill-tags"><span class="tag-chip">视频</span><span class="tag-chip">自动化</span></div></article></li>
+          <li><article class="skill-card" tabindex="0" aria-label="obsidian-markdown"><div class="card-heading"><h2 title="obsidian-markdown">obsidian-markdown</h2><div class="card-states"></div></div><p class="skill-description">创建和编辑支持双链、嵌入、Callout 与属性的 Obsidian Markdown。</p><p class="prompt-preview">保留 Obsidian 语法与既有目录约定。</p><div class="skill-tags"><span class="tag-chip">Obsidian</span><span class="tag-chip">知识管理</span></div></article></li>
+        </ul>
+      </main>
+    </div>
+
+    <div class="modal-backdrop">
+      <section class="tag-dialog" role="dialog" aria-modal="true" aria-labelledby="tag-dialog-title">
+        <header class="dialog-header">
+          <h2 id="tag-dialog-title">管理标签</h2>
+          <a class="icon-button" href="grid.html" aria-label="关闭标签管理" title="关闭"><img class="icon" src="assets/x.svg" alt="" /></a>
+        </header>
+
+        <div class="dialog-body">
+          <ul class="tag-list" aria-label="标签顺序">
+            <li class="editable-row">
+              <label class="sr-only" for="edit-product-design">标签名称 产品设计</label>
+              <input id="edit-product-design" class="is-focus-preview" value="产品设计" />
+              <button class="button-primary" type="button">保存</button>
+              <button class="button-secondary" type="button">取消</button>
+            </li>
+            <li>
+              <span class="tag-name" title="需求分析">需求分析</span><span class="tag-count">6 个技能</span>
+              <button class="icon-button move-up" type="button" aria-label="上移 需求分析" title="上移"><img class="icon" src="assets/arrow-up.svg" alt="" /></button>
+              <button class="icon-button move-down" type="button" aria-label="下移 需求分析" title="下移"><img class="icon" src="assets/arrow-down.svg" alt="" /></button>
+              <button class="icon-button" type="button" aria-label="编辑 需求分析" title="编辑"><img class="icon" src="assets/pencil.svg" alt="" /></button>
+              <button class="icon-button delete-button" type="button" aria-label="删除 需求分析" title="删除"><img class="icon" src="assets/trash-2.svg" alt="" /></button>
+            </li>
+            <li>
+              <span class="tag-name" title="写作">写作</span><span class="tag-count">7 个技能</span>
+              <button class="icon-button move-up" type="button" aria-label="上移 写作" title="上移"><img class="icon" src="assets/arrow-up.svg" alt="" /></button>
+              <button class="icon-button move-down" type="button" aria-label="下移 写作" title="下移"><img class="icon" src="assets/arrow-down.svg" alt="" /></button>
+              <button class="icon-button" type="button" aria-label="编辑 写作" title="编辑"><img class="icon" src="assets/pencil.svg" alt="" /></button>
+              <button class="icon-button delete-button" type="button" aria-label="删除 写作" title="删除"><img class="icon" src="assets/trash-2.svg" alt="" /></button>
+            </li>
+            <li>
+              <span class="tag-name" title="文档">文档</span><span class="tag-count">9 个技能</span>
+              <button class="icon-button move-up" type="button" aria-label="上移 文档" title="上移"><img class="icon" src="assets/arrow-up.svg" alt="" /></button>
+              <button class="icon-button move-down" type="button" aria-label="下移 文档" title="下移"><img class="icon" src="assets/arrow-down.svg" alt="" /></button>
+              <button class="icon-button" type="button" aria-label="编辑 文档" title="编辑"><img class="icon" src="assets/pencil.svg" alt="" /></button>
+              <button class="icon-button delete-button" type="button" aria-label="删除 文档" title="删除"><img class="icon" src="assets/trash-2.svg" alt="" /></button>
+            </li>
+            <li>
+              <span class="tag-name" title="视频">视频</span><span class="tag-count">3 个技能</span>
+              <button class="icon-button move-up" type="button" aria-label="上移 视频" title="上移"><img class="icon" src="assets/arrow-up.svg" alt="" /></button>
+              <button class="icon-button move-down" type="button" aria-label="下移 视频" title="下移"><img class="icon" src="assets/arrow-down.svg" alt="" /></button>
+              <button class="icon-button" type="button" aria-label="编辑 视频" title="编辑"><img class="icon" src="assets/pencil.svg" alt="" /></button>
+              <button class="icon-button delete-button" type="button" aria-label="删除 视频" title="删除"><img class="icon" src="assets/trash-2.svg" alt="" /></button>
+            </li>
+            <li>
+              <span class="tag-name" title="Obsidian">Obsidian</span><span class="tag-count">4 个技能</span>
+              <button class="icon-button move-up" type="button" aria-label="上移 Obsidian" title="上移"><img class="icon" src="assets/arrow-up.svg" alt="" /></button>
+              <button class="icon-button move-down" type="button" aria-label="下移 Obsidian" title="下移"><img class="icon" src="assets/arrow-down.svg" alt="" /></button>
+              <button class="icon-button" type="button" aria-label="编辑 Obsidian" title="编辑"><img class="icon" src="assets/pencil.svg" alt="" /></button>
+              <button class="icon-button delete-button" type="button" aria-label="删除 Obsidian" title="删除"><img class="icon" src="assets/trash-2.svg" alt="" /></button>
+            </li>
+            <li>
+              <span class="tag-name" title="自动化">自动化</span><span class="tag-count">5 个技能</span>
+              <button class="icon-button move-up" type="button" aria-label="上移 自动化" title="上移"><img class="icon" src="assets/arrow-up.svg" alt="" /></button>
+              <button class="icon-button move-down" type="button" aria-label="下移 自动化" title="下移"><img class="icon" src="assets/arrow-down.svg" alt="" /></button>
+              <button class="icon-button" type="button" aria-label="编辑 自动化" title="编辑"><img class="icon" src="assets/pencil.svg" alt="" /></button>
+              <button class="icon-button delete-button" type="button" aria-label="删除 自动化" title="删除"><img class="icon" src="assets/trash-2.svg" alt="" /></button>
+            </li>
+            <li>
+              <span class="tag-name" title="知识管理">知识管理</span><span class="tag-count">4 个技能</span>
+              <button class="icon-button move-up" type="button" aria-label="上移 知识管理" title="上移"><img class="icon" src="assets/arrow-up.svg" alt="" /></button>
+              <button class="icon-button move-down" type="button" aria-label="下移 知识管理" title="下移" disabled><img class="icon" src="assets/arrow-down.svg" alt="" /></button>
+              <button class="icon-button" type="button" aria-label="编辑 知识管理" title="编辑"><img class="icon" src="assets/pencil.svg" alt="" /></button>
+              <button class="icon-button delete-button" type="button" aria-label="删除 知识管理" title="删除"><img class="icon" src="assets/trash-2.svg" alt="" /></button>
+            </li>
+          </ul>
+        </div>
+
+        <footer class="dialog-footer">
+          <label class="sr-only" for="new-tag-name">新标签名称</label>
+          <input id="new-tag-name" placeholder="新标签名称" />
+          <button class="button-secondary" type="button" disabled>新建标签</button>
+        </footer>
+      </section>
+    </div>
+  </body>
+</html>
