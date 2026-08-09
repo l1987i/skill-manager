@@ -447,6 +447,18 @@ describe('DetailPanel tag editing', () => {
       /\.detail-footer \.form-actions button\[type="submit"\]\s*\{[^}]*background:\s*var\(--color-primary-active\);[^}]*color:\s*#ffffff;/u,
     );
   });
+
+  it('collapses an empty copy status and keeps prompt spacing compact', () => {
+    expect(clientStyles).toMatch(
+      /\.copy-status\s*\{[^}]*margin:\s*0;/u,
+    );
+    expect(clientStyles).toMatch(
+      /\.copy-status:not\(:empty\)\s*\{[^}]*margin-top:\s*4px;/u,
+    );
+    expect(clientStyles).toMatch(
+      /\.full-prompt\s*\{[^}]*margin:\s*8px 0 0;/u,
+    );
+  });
 });
 
 const dialogProps = {

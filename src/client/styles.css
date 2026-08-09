@@ -999,7 +999,12 @@ textarea:focus-visible {
 }
 
 .copy-status {
+  margin: 0;
   color: var(--color-success-text);
+}
+
+.copy-status:not(:empty) {
+  margin-top: 4px;
 }
 
 .detail-section {
@@ -1079,7 +1084,7 @@ textarea:focus-visible {
 
 .full-prompt {
   max-width: 100%;
-  margin: 10px 0 0;
+  margin: 8px 0 0;
   padding: 8px;
   overflow-x: auto;
   border: 0;
