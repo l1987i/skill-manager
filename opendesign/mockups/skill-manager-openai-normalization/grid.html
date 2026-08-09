@@ -5,6 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>技能管理器 - 网格视图</title>
     <link rel="stylesheet" href="shared.css" />
+    <script src="shared.js" defer></script>
   </head>
   <body>
     <header class="app-header">
@@ -154,7 +155,8 @@
 
         <ul class="skill-grid" aria-label="技能网格">
           <li>
-            <article class="skill-card is-selected" aria-label="PM-Make，已选中" tabindex="0">
+            <article class="skill-card is-selected" data-skill-id="pm-make">
+              <a class="skill-item-link" href="detail.html" aria-label="打开 PM-Make 详情"></a>
               <div class="card-heading">
                 <h2 title="PM-Make">PM-Make</h2>
                 <div class="card-states" aria-label="已收藏">
@@ -170,7 +172,8 @@
             </article>
           </li>
           <li>
-            <article class="skill-card" aria-label="Make-PRD，有警告" tabindex="0">
+            <article class="skill-card" data-skill-id="make-prd">
+              <a class="skill-item-link" href="detail.html" aria-label="打开 Make-PRD 详情"></a>
               <div class="card-heading">
                 <h2 title="Make-PRD">Make-PRD</h2>
                 <div class="card-states" aria-label="有警告">
@@ -186,7 +189,8 @@
             </article>
           </li>
           <li>
-            <article class="skill-card is-hover-preview" aria-label="weekly-report-generator，悬停预览" tabindex="0">
+            <article class="skill-card is-hover-preview" data-skill-id="weekly-report-generator">
+              <a class="skill-item-link" href="detail.html" aria-label="打开 weekly-report-generator 详情"></a>
               <div class="card-heading">
                 <h2 title="weekly-report-generator">weekly-report-generator</h2>
                 <div class="card-states"></div>
@@ -201,7 +205,8 @@
             </article>
           </li>
           <li>
-            <article class="skill-card" aria-label="update-docs-from-thread，已收藏" tabindex="0">
+            <article class="skill-card" data-skill-id="update-docs-from-thread">
+              <a class="skill-item-link" href="detail.html" aria-label="打开 update-docs-from-thread 详情"></a>
               <div class="card-heading">
                 <h2 title="update-docs-from-thread">update-docs-from-thread</h2>
                 <div class="card-states" aria-label="已收藏">
@@ -217,7 +222,8 @@
             </article>
           </li>
           <li>
-            <article class="skill-card" aria-label="video-to-subtitle-summary，有警告" tabindex="0">
+            <article class="skill-card" data-skill-id="video-to-subtitle-summary">
+              <a class="skill-item-link" href="detail.html" aria-label="打开 video-to-subtitle-summary 详情"></a>
               <div class="card-heading">
                 <h2 title="video-to-subtitle-summary">video-to-subtitle-summary</h2>
                 <div class="card-states" aria-label="有警告">
@@ -233,7 +239,8 @@
             </article>
           </li>
           <li>
-            <article class="skill-card" aria-label="obsidian-markdown" tabindex="0">
+            <article class="skill-card" data-skill-id="obsidian-markdown">
+              <a class="skill-item-link" href="detail.html" aria-label="打开 obsidian-markdown 详情"></a>
               <div class="card-heading">
                 <h2 title="obsidian-markdown">obsidian-markdown</h2>
                 <div class="card-states"></div>
@@ -247,7 +254,8 @@
             </article>
           </li>
           <li>
-            <article class="skill-card" aria-label="human-writing" tabindex="0">
+            <article class="skill-card" data-skill-id="human-writing">
+              <a class="skill-item-link" href="detail.html" aria-label="打开 human-writing 详情"></a>
               <div class="card-heading">
                 <h2 title="human-writing">human-writing</h2>
                 <div class="card-states"></div>
@@ -260,7 +268,8 @@
             </article>
           </li>
           <li>
-            <article class="skill-card" aria-label="feynman-card-coach" tabindex="0">
+            <article class="skill-card" data-skill-id="feynman-card-coach">
+              <a class="skill-item-link" href="detail.html" aria-label="打开 feynman-card-coach 详情"></a>
               <div class="card-heading">
                 <h2 title="feynman-card-coach">feynman-card-coach</h2>
                 <div class="card-states"></div>

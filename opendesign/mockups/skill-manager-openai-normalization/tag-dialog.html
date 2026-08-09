@@ -5,9 +5,10 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>技能管理器 - 管理标签</title>
     <link rel="stylesheet" href="shared.css" />
+    <script src="shared.js" defer></script>
   </head>
   <body>
-    <header class="app-header">
+    <header class="app-header" inert aria-hidden="true">
       <div class="header-primary">
         <h1>技能管理器</h1>
         <a class="manage-tags-button" href="tag-dialog.html" aria-label="管理标签">
@@ -26,7 +27,7 @@
       </div>
     </header>
 
-    <div class="workspace-shell">
+    <div class="workspace-shell" inert aria-hidden="true">
       <aside class="sidebar" aria-label="技能库筛选">
         <div class="sidebar-title"><img class="icon" src="assets/library.svg" alt="" /><span>技能库</span></div>
         <nav aria-label="技能库">
@@ -53,6 +54,8 @@
                 <button class="tag-filter" type="button" aria-pressed="false">视频 <span class="tag-filter-count">3</span></button>
                 <button class="tag-filter" type="button" aria-pressed="false">Obsidian <span class="tag-filter-count">4</span></button>
                 <button class="tag-filter" type="button" aria-pressed="false">自动化 <span class="tag-filter-count">5</span></button>
+                <button class="tag-filter" type="button" aria-pressed="false">用户研究 <span class="tag-filter-count">2</span></button>
+                <button class="tag-filter" type="button" aria-pressed="false">知识管理 <span class="tag-filter-count">4</span></button>
               </div>
             </div>
           </section>
@@ -68,7 +71,7 @@
       <main class="inventory-pane" aria-label="技能清单">
         <form class="toolbar" aria-label="技能筛选工具栏">
           <label class="search-control"><img class="icon" src="assets/search.svg" alt="" /><span class="sr-only">搜索技能</span><input type="search" aria-label="搜索技能" placeholder="搜索技能、描述或提示词" /></label>
-          <label class="toolbar-select source-select"><span class="sr-only">来源筛选</span><select aria-label="来源筛选"><option>全部来源（24）</option><option>Codex（9）</option><option>CC Switch（8）</option></select></label>
+          <label class="toolbar-select source-select"><span class="sr-only">来源筛选</span><select aria-label="来源筛选"><option>全部来源（24）</option><option>Codex（9）</option><option>Agents（4）</option><option>CC Switch（8）</option><option>插件（2）</option><option>自定义（1）</option></select></label>
           <label class="toolbar-select status-select"><span class="sr-only">状态筛选</span><select aria-label="状态筛选"><option>全部状态</option><option>正常</option><option>有警告</option></select></label>
           <button class="toolbar-button" type="button" aria-label="重新扫描" disabled><img class="icon" src="assets/refresh-cw.svg" alt="" />重新扫描</button>
           <div class="segmented" role="group" aria-label="视图方式">
@@ -78,12 +81,14 @@
         </form>
 
         <ul class="skill-grid" aria-label="技能网格">
-          <li><article class="skill-card is-selected" tabindex="0" aria-label="PM-Make，已选中"><div class="card-heading"><h2 title="PM-Make">PM-Make</h2><div class="card-states"><span class="status-label favorite">已收藏</span></div></div><p class="skill-description" title="快速把粗略产品想法定型成清晰、可严谨表述的产品构思。">快速把粗略产品想法定型成清晰、可严谨表述的产品构思。</p><p class="prompt-preview" title="用于产品构思、MVP 定义、用户场景梳理与方案定型。">用于产品构思、MVP 定义、用户场景梳理与方案定型。</p><div class="skill-tags"><span class="tag-chip">产品设计</span><span class="tag-chip">需求分析</span></div></article></li>
-          <li><article class="skill-card" tabindex="0" aria-label="Make-PRD，有警告"><div class="card-heading"><h2 title="Make-PRD">Make-PRD</h2><div class="card-states"><span class="status-label warning">警告</span></div></div><p class="skill-description" title="根据已定型的产品描述分模块生成并持续追加 PRD 文档。">根据已定型的产品描述分模块生成并持续追加 PRD 文档。</p><p class="prompt-preview" title="先确认模块边界，再生成可审阅、可继续追加的需求文档。">先确认模块边界，再生成可审阅、可继续追加的需求文档。</p><div class="skill-tags"><span class="tag-chip">产品设计</span><span class="tag-chip">文档</span></div></article></li>
-          <li><article class="skill-card" tabindex="0" aria-label="weekly-report-generator"><div class="card-heading"><h2 title="weekly-report-generator">weekly-report-generator</h2><div class="card-states"></div></div><p class="skill-description" title="统一生成个人、团队和项目周报，并按项目主线优先级组织阶段信息。">统一生成个人、团队和项目周报，并按项目主线优先级组织阶段信息。</p><p class="prompt-preview" title="读取本周记录，提取完成事项、风险与下周计划。">读取本周记录，提取完成事项、风险与下周计划。</p><div class="skill-tags"><span class="tag-chip">写作</span><span class="tag-chip">文档</span><span class="tag-overflow">+3</span></div></article></li>
-          <li><article class="skill-card" tabindex="0" aria-label="update-docs-from-thread"><div class="card-heading"><h2 title="update-docs-from-thread">update-docs-from-thread</h2><div class="card-states"></div></div><p class="skill-description" title="从当前任务中提取已确认的结论，并按白名单保存到项目草稿。">从当前任务中提取已确认的结论，并按白名单保存到项目草稿。</p><p class="prompt-preview" title="先展示确认清单，再仅写入用户批准的标题和内容。">先展示确认清单，再仅写入用户批准的标题和内容。</p><div class="skill-tags"><span class="tag-chip">文档</span><span class="tag-chip">自动化</span></div></article></li>
-          <li><article class="skill-card" tabindex="0" aria-label="video-to-subtitle-summary，有警告"><div class="card-heading"><h2 title="video-to-subtitle-summary">video-to-subtitle-summary</h2><div class="card-states"><span class="status-label warning">警告</span></div></div><p class="skill-description" title="从短视频链接或本地媒体文件生成字幕与结构化摘要。">从短视频链接或本地媒体文件生成字幕与结构化摘要。</p><p class="prompt-preview" title="识别媒体来源，提取语音，输出带时间轴字幕和内容摘要。">识别媒体来源，提取语音，输出带时间轴字幕和内容摘要。</p><div class="skill-tags"><span class="tag-chip">视频</span><span class="tag-chip">自动化</span></div></article></li>
-          <li><article class="skill-card" tabindex="0" aria-label="obsidian-markdown"><div class="card-heading"><h2 title="obsidian-markdown">obsidian-markdown</h2><div class="card-states"></div></div><p class="skill-description" title="创建和编辑支持双链、嵌入、Callout 与属性的 Obsidian Markdown。">创建和编辑支持双链、嵌入、Callout 与属性的 Obsidian Markdown。</p><p class="prompt-preview" title="保留 Obsidian 语法与既有目录约定。">保留 Obsidian 语法与既有目录约定。</p><div class="skill-tags"><span class="tag-chip">Obsidian</span><span class="tag-chip">知识管理</span></div></article></li>
+          <li><article class="skill-card is-selected" data-skill-id="pm-make"><a class="skill-item-link" href="detail.html" aria-label="打开 PM-Make 详情"></a><div class="card-heading"><h2 title="PM-Make">PM-Make</h2><div class="card-states"><span class="status-label favorite">已收藏</span></div></div><p class="skill-description" title="快速把粗略产品想法定型成清晰、可严谨表述的产品构思。">快速把粗略产品想法定型成清晰、可严谨表述的产品构思。</p><p class="prompt-preview" title="用于产品构思、MVP 定义、用户场景梳理与方案定型。">用于产品构思、MVP 定义、用户场景梳理与方案定型。</p><div class="skill-tags"><span class="tag-chip">产品设计</span><span class="tag-chip">需求分析</span></div></article></li>
+          <li><article class="skill-card" data-skill-id="make-prd"><a class="skill-item-link" href="detail.html" aria-label="打开 Make-PRD 详情"></a><div class="card-heading"><h2 title="Make-PRD">Make-PRD</h2><div class="card-states"><span class="status-label warning">警告</span></div></div><p class="skill-description" title="根据已定型的产品描述分模块生成并持续追加 PRD 文档。">根据已定型的产品描述分模块生成并持续追加 PRD 文档。</p><p class="prompt-preview" title="先确认模块边界，再生成可审阅、可继续追加的需求文档。">先确认模块边界，再生成可审阅、可继续追加的需求文档。</p><div class="skill-tags"><span class="tag-chip">产品设计</span><span class="tag-chip">文档</span></div></article></li>
+          <li><article class="skill-card" data-skill-id="weekly-report-generator"><a class="skill-item-link" href="detail.html" aria-label="打开 weekly-report-generator 详情"></a><div class="card-heading"><h2 title="weekly-report-generator">weekly-report-generator</h2><div class="card-states"></div></div><p class="skill-description" title="统一生成个人、团队和项目周报，并按项目主线优先级组织复杂的阶段信息。">统一生成个人、团队和项目周报，并按项目主线优先级组织复杂的阶段信息。</p><p class="prompt-preview" title="读取本周记录，提取完成事项、风险与下周计划，保持事实准确。">读取本周记录，提取完成事项、风险与下周计划，保持事实准确。</p><div class="skill-tags"><span class="tag-chip">写作</span><span class="tag-chip">文档</span><span class="tag-overflow">+3</span></div></article></li>
+          <li><article class="skill-card" data-skill-id="update-docs-from-thread"><a class="skill-item-link" href="detail.html" aria-label="打开 update-docs-from-thread 详情"></a><div class="card-heading"><h2 title="update-docs-from-thread">update-docs-from-thread</h2><div class="card-states"><span class="status-label favorite">已收藏</span></div></div><p class="skill-description" title="从当前任务中提取已确认的结论，并按白名单保存到项目草稿。">从当前任务中提取已确认的结论，并按白名单保存到项目草稿。</p><p class="prompt-preview" title="先展示确认清单，再仅写入用户批准的标题和内容。">先展示确认清单，再仅写入用户批准的标题和内容。</p><div class="skill-tags"><span class="tag-chip">文档</span><span class="tag-chip">自动化</span></div></article></li>
+          <li><article class="skill-card" data-skill-id="video-to-subtitle-summary"><a class="skill-item-link" href="detail.html" aria-label="打开 video-to-subtitle-summary 详情"></a><div class="card-heading"><h2 title="video-to-subtitle-summary">video-to-subtitle-summary</h2><div class="card-states"><span class="status-label warning">警告</span></div></div><p class="skill-description" title="从短视频链接或本地媒体文件生成字幕与结构化摘要。">从短视频链接或本地媒体文件生成字幕与结构化摘要。</p><p class="prompt-preview" title="识别媒体来源，提取语音，输出带时间轴字幕和内容摘要。">识别媒体来源，提取语音，输出带时间轴字幕和内容摘要。</p><div class="skill-tags"><span class="tag-chip">视频</span><span class="tag-chip">自动化</span></div></article></li>
+          <li><article class="skill-card" data-skill-id="obsidian-markdown"><a class="skill-item-link" href="detail.html" aria-label="打开 obsidian-markdown 详情"></a><div class="card-heading"><h2 title="obsidian-markdown">obsidian-markdown</h2><div class="card-states"></div></div><p class="skill-description" title="创建和编辑支持双链、嵌入、Callout 与属性的 Obsidian Markdown。">创建和编辑支持双链、嵌入、Callout 与属性的 Obsidian Markdown。</p><p class="prompt-preview" title="保留 Obsidian 语法与既有目录约定，生成可直接使用的 Markdown。">保留 Obsidian 语法与既有目录约定，生成可直接使用的 Markdown。</p><div class="skill-tags"><span class="tag-chip">Obsidian</span><span class="tag-chip">知识管理</span></div></article></li>
+          <li><article class="skill-card" data-skill-id="human-writing"><a class="skill-item-link" href="detail.html" aria-label="打开 human-writing 详情"></a><div class="card-heading"><h2 title="human-writing">human-writing</h2><div class="card-states"></div></div><p class="skill-description" title="通用中文创作与改稿，保持自然表达和完整叙事。">通用中文创作与改稿，保持自然表达和完整叙事。</p><p class="prompt-preview" title="先检查材料是否充分，再写成自然、清楚、有事实支撑的中文。">先检查材料是否充分，再写成自然、清楚、有事实支撑的中文。</p><div class="skill-tags"><span class="tag-chip">写作</span></div></article></li>
+          <li><article class="skill-card" data-skill-id="feynman-card-coach"><a class="skill-item-link" href="detail.html" aria-label="打开 feynman-card-coach 详情"></a><div class="card-heading"><h2 title="feynman-card-coach">feynman-card-coach</h2><div class="card-states"></div></div><p class="skill-description" title="从资料生成费曼知识卡片，并逐步提问、测验与回填学习结果。">从资料生成费曼知识卡片，并逐步提问、测验与回填学习结果。</p><p class="prompt-preview" title="围绕知识底稿追问案例与反观点，只保留精简后的学习结果。">围绕知识底稿追问案例与反观点，只保留精简后的学习结果。</p><div class="skill-tags"><span class="tag-chip">知识管理</span><span class="tag-chip">Obsidian</span><span class="tag-overflow" title="另有 1 个标签">+1</span></div></article></li>
         </ul>
       </main>
     </div>
@@ -99,7 +104,7 @@
           <ul class="tag-list" aria-label="标签顺序">
             <li class="editable-row">
               <label class="sr-only" for="edit-product-design">标签名称 产品设计</label>
-              <input id="edit-product-design" class="is-focus-preview" value="产品设计" />
+              <input id="edit-product-design" class="is-focus-preview" value="产品设计" autofocus />
               <button class="button-primary" type="button">保存</button>
               <button class="button-secondary" type="button">取消</button>
             </li>
@@ -144,6 +149,13 @@
               <button class="icon-button move-down" type="button" aria-label="下移 自动化" title="下移"><img class="icon" src="assets/arrow-down.svg" alt="" /></button>
               <button class="icon-button" type="button" aria-label="编辑 自动化" title="编辑"><img class="icon" src="assets/pencil.svg" alt="" /></button>
               <button class="icon-button delete-button" type="button" aria-label="删除 自动化" title="删除"><img class="icon" src="assets/trash-2.svg" alt="" /></button>
+            </li>
+            <li>
+              <span class="tag-name" title="用户研究">用户研究</span><span class="tag-count">2 个技能</span>
+              <button class="icon-button move-up" type="button" aria-label="上移 用户研究" title="上移"><img class="icon" src="assets/arrow-up.svg" alt="" /></button>
+              <button class="icon-button move-down" type="button" aria-label="下移 用户研究" title="下移"><img class="icon" src="assets/arrow-down.svg" alt="" /></button>
+              <button class="icon-button" type="button" aria-label="编辑 用户研究" title="编辑"><img class="icon" src="assets/pencil.svg" alt="" /></button>
+              <button class="icon-button delete-button" type="button" aria-label="删除 用户研究" title="删除"><img class="icon" src="assets/trash-2.svg" alt="" /></button>
             </li>
             <li>
               <span class="tag-name" title="知识管理">知识管理</span><span class="tag-count">4 个技能</span>

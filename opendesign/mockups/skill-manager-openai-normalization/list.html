@@ -5,6 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>技能管理器 - 列表视图</title>
     <link rel="stylesheet" href="shared.css" />
+    <script src="shared.js" defer></script>
   </head>
   <body>
     <header class="app-header">
@@ -99,6 +100,11 @@
                 <span class="row-label" title="自动化">自动化</span>
                 <span class="sidebar-count" aria-hidden="true">5</span>
               </button>
+              <button class="sidebar-row" type="button" aria-pressed="false" aria-label="用户研究，2 项">
+                <img class="icon" src="assets/tags.svg" alt="" />
+                <span class="row-label" title="用户研究">用户研究</span>
+                <span class="sidebar-count" aria-hidden="true">2</span>
+              </button>
               <button class="sidebar-row" type="button" aria-pressed="false" aria-label="知识管理，4 项">
                 <img class="icon" src="assets/tags.svg" alt="" />
                 <span class="row-label" title="知识管理">知识管理</span>
@@ -174,7 +180,8 @@
           </div>
           <ul class="skill-list">
             <li>
-              <article class="skill-row is-selected" tabindex="0" aria-label="PM-Make，已选中">
+              <article class="skill-row is-selected" data-skill-id="pm-make">
+                <a class="skill-item-link" href="detail.html" aria-label="打开 PM-Make 详情"></a>
                 <span class="source-badge" title="CC Switch">CC Switch</span>
                 <h2 title="PM-Make">PM-Make</h2>
                 <p class="skill-description" title="快速把粗略产品想法定型成清晰、可严谨表述的产品构思。">快速把粗略产品想法定型成清晰、可严谨表述的产品构思。</p>
@@ -184,7 +191,8 @@
               </article>
             </li>
             <li>
-              <article class="skill-row" tabindex="0" aria-label="Make-PRD，有警告">
+              <article class="skill-row" data-skill-id="make-prd">
+                <a class="skill-item-link" href="detail.html" aria-label="打开 Make-PRD 详情"></a>
                 <span class="source-badge" title="CC Switch">CC Switch</span>
                 <h2 title="Make-PRD">Make-PRD</h2>
                 <p class="skill-description" title="根据已定型的产品描述分模块生成并持续追加 PRD 文档。">根据已定型的产品描述分模块生成并持续追加 PRD 文档。</p>
@@ -194,7 +202,8 @@
               </article>
             </li>
             <li>
-              <article class="skill-row is-hover-preview" tabindex="0" aria-label="weekly-report-generator，悬停预览">
+              <article class="skill-row is-hover-preview" data-skill-id="weekly-report-generator">
+                <a class="skill-item-link" href="detail.html" aria-label="打开 weekly-report-generator 详情"></a>
                 <span class="source-badge" title="CC Switch">CC Switch</span>
                 <h2 title="weekly-report-generator">weekly-report-generator</h2>
                 <p class="skill-description" title="统一生成个人、团队和项目周报，并按项目主线优先级组织复杂的阶段信息。">统一生成个人、团队和项目周报，并按项目主线优先级组织复杂的阶段信息。</p>
@@ -204,7 +213,8 @@
               </article>
             </li>
             <li>
-              <article class="skill-row" tabindex="0" aria-label="update-docs-from-thread，已收藏">
+              <article class="skill-row" data-skill-id="update-docs-from-thread">
+                <a class="skill-item-link" href="detail.html" aria-label="打开 update-docs-from-thread 详情"></a>
                 <span class="source-badge" title="Codex">Codex</span>
                 <h2 title="update-docs-from-thread">update-docs-from-thread</h2>
                 <p class="skill-description" title="从当前任务中提取已确认的结论，并按白名单保存到项目草稿。">从当前任务中提取已确认的结论，并按白名单保存到项目草稿。</p>
@@ -214,7 +224,8 @@
               </article>
             </li>
             <li>
-              <article class="skill-row" tabindex="0" aria-label="video-to-subtitle-summary，有警告">
+              <article class="skill-row" data-skill-id="video-to-subtitle-summary">
+                <a class="skill-item-link" href="detail.html" aria-label="打开 video-to-subtitle-summary 详情"></a>
                 <span class="source-badge" title="CC Switch">CC Switch</span>
                 <h2 title="video-to-subtitle-summary">video-to-subtitle-summary</h2>
                 <p class="skill-description" title="从短视频链接或本地媒体文件生成字幕与结构化摘要。">从短视频链接或本地媒体文件生成字幕与结构化摘要。</p>
@@ -224,7 +235,8 @@
               </article>
             </li>
             <li>
-              <article class="skill-row" tabindex="0" aria-label="obsidian-markdown">
+              <article class="skill-row" data-skill-id="obsidian-markdown">
+                <a class="skill-item-link" href="detail.html" aria-label="打开 obsidian-markdown 详情"></a>
                 <span class="source-badge" title="CC Switch">CC Switch</span>
                 <h2 title="obsidian-markdown">obsidian-markdown</h2>
                 <p class="skill-description" title="创建和编辑支持双链、嵌入、Callout 与属性的 Obsidian Markdown。">创建和编辑支持双链、嵌入、Callout 与属性的 Obsidian Markdown。</p>
@@ -234,7 +246,8 @@
               </article>
             </li>
             <li>
-              <article class="skill-row" tabindex="0" aria-label="human-writing">
+              <article class="skill-row" data-skill-id="human-writing">
+                <a class="skill-item-link" href="detail.html" aria-label="打开 human-writing 详情"></a>
                 <span class="source-badge" title="Codex">Codex</span>
                 <h2 title="human-writing">human-writing</h2>
                 <p class="skill-description" title="通用中文创作与改稿，保持自然表达和完整叙事。">通用中文创作与改稿，保持自然表达和完整叙事。</p>
@@ -244,7 +257,8 @@
               </article>
             </li>
             <li>
-              <article class="skill-row" tabindex="0" aria-label="feynman-card-coach">
+              <article class="skill-row" data-skill-id="feynman-card-coach">
+                <a class="skill-item-link" href="detail.html" aria-label="打开 feynman-card-coach 详情"></a>
                 <span class="source-badge" title="Codex">Codex</span>
                 <h2 title="feynman-card-coach">feynman-card-coach</h2>
                 <p class="skill-description" title="从资料生成费曼知识卡片，并逐步提问、测验与回填学习结果。">从资料生成费曼知识卡片，并逐步提问、测验与回填学习结果。</p>
