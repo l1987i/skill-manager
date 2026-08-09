@@ -12,6 +12,43 @@ import type { InventoryCounts } from '../../src/client/inventory.js';
 import type { SkillRecord, Tag } from '../../src/shared/types.js';
 
 const clientStyles = readFileSync('src/client/styles.css', 'utf8');
+const openDesignDetail = readFileSync(
+  'opendesign/mockups/skill-manager-openai-normalization/detail.html',
+  'utf8',
+);
+const openDesignStyles = readFileSync(
+  'opendesign/mockups/skill-manager-openai-normalization/shared.css',
+  'utf8',
+);
+
+const cssHexToken = (name: string): string => {
+  const value = clientStyles.match(
+    new RegExp(`${name}:\\s*(#[0-9a-f]{6});`, 'iu'),
+  )?.[1];
+  if (!value) {
+    throw new Error(`Missing CSS token: ${name}`);
+  }
+  return value;
+};
+
+const contrastRatio = (foreground: string, background: string): number => {
+  const luminance = (hex: string): number => {
+    const channels = [1, 3, 5].map((offset) =>
+      Number.parseInt(hex.slice(offset, offset + 2), 16) / 255,
+    );
+    const linear = channels.map((channel) =>
+      channel <= 0.04045
+        ? channel / 12.92
+        : ((channel + 0.055) / 1.055) ** 2.4,
+    ) as [number, number, number];
+    return 0.2126 * linear[0] + 0.7152 * linear[1] + 0.0722 * linear[2];
+  };
+  const foregroundLuminance = luminance(foreground);
+  const backgroundLuminance = luminance(background);
+  const lighter = Math.max(foregroundLuminance, backgroundLuminance);
+  const darker = Math.min(foregroundLuminance, backgroundLuminance);
+  return (lighter + 0.05) / (darker + 0.05);
+};
 
 describe('workspace chrome CSS contracts', () => {
   it('uses the approved OpenAI-inspired visual tokens without legacy blue', () => {
@@ -75,6 +112,35 @@ describe('workspace chrome CSS contracts', () => {
     );
     expect(clientStyles).toMatch(
       /\.search-control\s*\{[^}]*height:\s*var\(--control-height-lg\);/u,
+    );
+  });
+
+  it('keeps focus rings and warning icons above 3:1 contrast', () => {
+    expect(clientStyles).toMatch(
+      /button:focus-visible,[\s\S]*?textarea:focus-visible\s*\{[^}]*outline:\s*2px solid var\(--color-primary-active\);/u,
+    );
+    expect(clientStyles).toMatch(
+      /\.warning-icon\s*\{[^}]*color:\s*var\(--color-warning-text\);/u,
+    );
+    expect(
+      contrastRatio(
+        cssHexToken('--color-primary-active'),
+        cssHexToken('--color-layout'),
+      ),
+    ).toBeGreaterThanOrEqual(3);
+    expect(
+      contrastRatio(cssHexToken('--color-warning-text'), '#ffffff'),
+    ).toBeGreaterThanOrEqual(3);
+  });
+
+  it('keeps OpenDesign sample paths portable', () => {
+    expect(openDesignDetail).not.toContain('/Users/chandashi/');
+    expect(openDesignDetail).toContain('~/.cc-switch/skills/PM-Make/SKILL.md');
+  });
+
+  it('uses the accessible focus token in the OpenDesign reference', () => {
+    expect(openDesignStyles).toMatch(
+      /\.is-focus-preview\s*\{[^}]*outline:\s*2px solid var\(--od-color-primary-active\);/u,
     );
   });
 

@@ -82,7 +82,7 @@ button:focus-visible,
 input:focus-visible,
 select:focus-visible,
 textarea:focus-visible {
-  outline: 2px solid var(--color-primary);
+  outline: 2px solid var(--color-primary-active);
   outline-offset: 2px;
 }
 
@@ -705,7 +705,7 @@ textarea:focus-visible {
 }
 
 .warning-icon {
-  color: var(--color-warning);
+  color: var(--color-warning-text);
 }
 
 .skill-card h2,
