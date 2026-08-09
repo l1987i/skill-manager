@@ -450,7 +450,7 @@ describe('DetailPanel tag editing', () => {
 
   it('collapses an empty copy status and keeps prompt spacing compact', () => {
     expect(clientStyles).toMatch(
-      /\.copy-status\s*\{[^}]*margin:\s*0;/u,
+      /\.copy-status\s*\{[^}]*min-height:\s*0;[^}]*margin:\s*0;/u,
     );
     expect(clientStyles).toMatch(
       /\.copy-status:not\(:empty\)\s*\{[^}]*margin-top:\s*4px;/u,
