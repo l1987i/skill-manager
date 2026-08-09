@@ -1,15 +1,55 @@
 {
-  "generated": "2026-08-08T23:14:54Z",
+  "generated": "2026-08-09T05:11:56Z",
   "sections": [
     {
       "id": "mockups",
       "label": "Mockups",
-      "groups": []
+      "groups": [
+        {
+          "slug": "skill-manager-openai-normalization",
+          "files": [
+            {
+              "label": "detail.html",
+              "path": "mockups/skill-manager-openai-normalization/detail.html"
+            },
+            {
+              "label": "grid.html",
+              "path": "mockups/skill-manager-openai-normalization/grid.html"
+            },
+            {
+              "label": "list.html",
+              "path": "mockups/skill-manager-openai-normalization/list.html"
+            },
+            {
+              "label": "tag-dialog.html",
+              "path": "mockups/skill-manager-openai-normalization/tag-dialog.html"
+            }
+          ]
+        }
+      ]
     },
     {
       "id": "design-systems",
       "label": "Design Systems",
-      "groups": []
+      "groups": [
+        {
+          "slug": "openai-inspired",
+          "files": [
+            {
+              "label": "README.md",
+              "path": "design-systems/openai-inspired/README.md"
+            },
+            {
+              "label": "SKILL.md",
+              "path": "design-systems/openai-inspired/SKILL.md"
+            },
+            {
+              "label": "colors_and_type.css",
+              "path": "design-systems/openai-inspired/tokens/colors_and_type.css"
+            }
+          ]
+        }
+      ]
     }
   ]
 }
