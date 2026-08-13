@@ -6,7 +6,7 @@ import {
   E2E_SESSIONS_DIRECTORY,
 } from './tests/e2e/fixture.js';
 
-const port = 43128;
+const port = Number(process.env.SKILL_MANAGER_E2E_PORT ?? 43128);
 const baseURL = `http://127.0.0.1:${port}`;
 
 export default defineConfig({

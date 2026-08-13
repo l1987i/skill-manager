@@ -404,6 +404,36 @@ describe('Sidebar', () => {
 });
 
 describe('responsive tag layout contracts', () => {
+  it('keeps the ranking Skill column fluid with sticky and distinct row states', () => {
+    expect(clientStyles).not.toMatch(
+      /\.usage-table th:nth-child\(1\)\s*\{[^}]*width:/u,
+    );
+    expect(clientStyles).toMatch(
+      /\.usage-table th:nth-child\(2\)\s*\{[^}]*width:\s*120px;/u,
+    );
+    expect(clientStyles).toMatch(
+      /\.usage-table th:nth-child\(3\)\s*\{[^}]*width:\s*152px;/u,
+    );
+    expect(clientStyles).toMatch(
+      /\.usage-table th:nth-child\(4\)\s*\{[^}]*width:\s*300px;/u,
+    );
+    expect(clientStyles).toMatch(
+      /\.usage-table thead th\s*\{[^}]*position:\s*sticky;[^}]*top:\s*100px;[^}]*z-index:\s*10;/u,
+    );
+    expect(clientStyles).toMatch(
+      /\.usage-table tbody tr:not\(\.is-selected\):hover\s*\{[^}]*background:\s*var\(--usage-row-hover\);/u,
+    );
+    expect(clientStyles).toMatch(
+      /\.usage-table tbody tr\.is-selected,\s*\.usage-table tbody tr\.is-selected:hover\s*\{[^}]*background:\s*var\(--color-primary-soft\);/u,
+    );
+    expect(clientStyles).toMatch(
+      /@media \(max-width: 640px\)\s*\{[\s\S]*?\.usage-table thead th\s*\{[^}]*top:\s*68px;/u,
+    );
+    expect(clientStyles).toMatch(
+      /@media \(max-width: 899px\)\s*\{[\s\S]*?\.usage-table th:nth-child\(2\)\s*\{[^}]*width:\s*96px;[\s\S]*?\.usage-table th:nth-child\(4\)\s*\{[^}]*width:\s*180px;/u,
+    );
+  });
+
   it('gives only the desktop tag region ownership of vertical scrolling', () => {
     expect(clientStyles).toMatch(
       /@media \(min-width: 900px\)\s*\{[\s\S]*?\.sidebar\s*\{[^}]*height:\s*calc\(100vh - 52px\);[^}]*overflow:\s*hidden;/u,

@@ -598,6 +598,7 @@ test.describe.serial('Skill Manager real browser workflow', () => {
     await expect(table).toBeVisible();
     const rows = table.getByRole('row');
     await expect(rows.nth(1)).toContainText(sharedTitle);
+    await expect(rows.nth(1)).toContainText('nebula-description searchable duplicate workflow');
     await expect(rows.nth(1)).toContainText('12 次');
     await expect(rows.nth(2)).toContainText('generated-helper');
     await expect(rows.nth(2)).toContainText('4 次');
@@ -608,6 +609,45 @@ test.describe.serial('Skill Manager real browser workflow', () => {
     );
     expect(widths[0]!).toBeGreaterThan(widths[1]! * 2.9);
     expect(widths[0]!).toBeLessThan(widths[1]! * 3.1);
+    const desktopLayout = await table.evaluate((element) => {
+      const headers = [...element.querySelectorAll('th')];
+      const firstTitle = element.querySelector<HTMLElement>('.usage-skill-cell strong')!;
+      return {
+        columnWidths: headers.map((header) => header.getBoundingClientRect().width),
+        titleOverflow: getComputedStyle(firstTitle).overflowWrap,
+      };
+    });
+    expect(desktopLayout.columnWidths[0]!).toBeGreaterThan(
+      desktopLayout.columnWidths[1]! + desktopLayout.columnWidths[2]!,
+    );
+    expect(desktopLayout.titleOverflow).toBe('anywhere');
+
+    const firstDataRow = rows.nth(1);
+    const defaultBackground = await firstDataRow.evaluate(
+      (element) => getComputedStyle(element).backgroundColor,
+    );
+    await firstDataRow.hover();
+    const hoverBackground = await firstDataRow.evaluate(
+      (element) => getComputedStyle(element).backgroundColor,
+    );
+    await firstDataRow.getByRole('button', { name: sharedTitle }).click();
+    const selectedBackground = await firstDataRow.evaluate(
+      (element) => getComputedStyle(element).backgroundColor,
+    );
+    expect(hoverBackground).not.toBe(defaultBackground);
+    expect(selectedBackground).not.toBe(hoverBackground);
+    await page.getByLabel(`${sharedTitle} 详情`).getByRole('button', { name: '关闭详情' }).click();
+
+    await page.setViewportSize({ width: 1440, height: 260 });
+    const headerBeforeScroll = await table.getByRole('columnheader', { name: 'Skill' }).evaluate(
+      (element) => element.getBoundingClientRect().top,
+    );
+    await page.evaluate(() => window.scrollTo({ top: document.documentElement.scrollHeight }));
+    const headerAfterScroll = await table.getByRole('columnheader', { name: 'Skill' }).evaluate(
+      (element) => element.getBoundingClientRect().top,
+    );
+    expect(headerBeforeScroll).toBeGreaterThan(100);
+    expect(headerAfterScroll).toBeCloseTo(100, 0);
     await expectNonblankLayout(page);
 
     await page.setViewportSize({ width: 390, height: 844 });

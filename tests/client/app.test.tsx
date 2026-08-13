@@ -34,6 +34,8 @@ describe('App inventory', () => {
     expect(await screen.findByRole('table', { name: '近 90 天 Skill 使用排名' })).toBeInTheDocument();
     const rows = screen.getAllByRole('row');
     expect(rows[1]).toHaveTextContent('PM Make');
+    expect(within(rows[1]!).getByText('把粗略产品想法整理成清晰方案。')).toBeInTheDocument();
+    expect(within(rows[1]!).queryByText('pm-make', { exact: true })).not.toBeInTheDocument();
     expect(rows[1]).toHaveTextContent('12 次');
     expect(rows[2]).toHaveTextContent('Skill Review');
     expect(rows[2]).toHaveTextContent('0 次');

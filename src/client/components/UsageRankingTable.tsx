@@ -63,7 +63,7 @@ export const UsageRankingTable = ({
                     onClick={() => onSelect(skill.id)}
                   >
                     <strong>{skill.title}</strong>
-                    <span>{skill.canonicalName}</span>
+                    <span title={skill.description}>{skill.description}</span>
                   </button>
                 </td>
                 <td className="usage-source-cell">

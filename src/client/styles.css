@@ -775,8 +775,8 @@ textarea:focus-visible {
 }
 
 .usage-table-shell {
+  --usage-row-hover: color-mix(in srgb, var(--color-primary-soft) 45%, var(--color-container));
   width: 100%;
-  overflow: hidden;
   border: 1px solid var(--color-border);
   border-radius: 6px;
   background: var(--color-container);
@@ -802,14 +802,22 @@ textarea:focus-visible {
   font-weight: 600;
 }
 
-.usage-table th:nth-child(1) { width: 31%; }
-.usage-table th:nth-child(2) { width: 18%; }
-.usage-table th:nth-child(3) { width: 18%; text-align: right; }
-.usage-table th:nth-child(4) { width: 33%; }
+.usage-table thead th {
+  position: sticky;
+  top: 100px;
+  z-index: 10;
+  background: var(--color-container);
+}
+
+.usage-table th:nth-child(2) { width: 120px; }
+.usage-table th:nth-child(3) { width: 152px; text-align: right; }
+.usage-table th:nth-child(4) { width: 300px; }
 
 .usage-table tbody tr:last-child td { border-bottom: 0; }
-.usage-table tbody tr:hover,
-.usage-table tbody tr.is-selected { background: var(--color-primary-soft); }
+.usage-table tbody tr { transition: background-color var(--motion-fast) var(--ease-standard); }
+.usage-table tbody tr:not(.is-selected):hover { background: var(--usage-row-hover); }
+.usage-table tbody tr.is-selected,
+.usage-table tbody tr.is-selected:hover { background: var(--color-primary-soft); }
 
 .usage-skill-cell button {
   display: flex;
@@ -824,15 +832,20 @@ textarea:focus-visible {
   text-align: left;
 }
 
-.usage-skill-cell strong,
+.usage-skill-cell strong {
+  max-width: 100%;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+
 .usage-skill-cell span {
   max-width: 100%;
   overflow: hidden;
+  color: var(--color-text-secondary);
+  font-size: 12px;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-
-.usage-skill-cell span { color: var(--color-text-secondary); font-size: 12px; }
 .usage-source-cell .source-badge { margin: 2px 4px 2px 0; }
 .usage-count-cell { text-align: right !important; font-variant-numeric: tabular-nums; }
 
@@ -860,14 +873,20 @@ textarea:focus-visible {
 
 .usage-zero-label { color: var(--color-text-secondary); font-size: 12px; white-space: nowrap; }
 
+@media (max-width: 899px) {
+  .usage-table th:nth-child(2) { width: 96px; }
+  .usage-table th:nth-child(3) { width: 112px; }
+  .usage-table th:nth-child(4) { width: 180px; }
+}
+
 @media (max-width: 640px) {
   .usage-table th,
   .usage-table td { padding: 10px 8px; }
-  .usage-table th:nth-child(1) { width: 37%; }
+  .usage-table thead th { top: 68px; }
   .usage-table th:nth-child(2),
   .usage-table td:nth-child(2) { display: none; }
-  .usage-table th:nth-child(3) { width: 23%; }
-  .usage-table th:nth-child(4) { width: 40%; }
+  .usage-table th:nth-child(3) { width: 72px; }
+  .usage-table th:nth-child(4) { width: 112px; }
   .usage-bar { grid-template-columns: minmax(48px, 1fr); }
   .usage-zero-label { display: none; }
 }
