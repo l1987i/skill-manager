@@ -74,7 +74,7 @@ The 90-day boundary is recalculated for every usage response, so cached entries 
 
 Usage analysis is separate from inventory scanning and user metadata storage. It does not modify `user-data.json`, Skill files, source roots, tags, favorites, or notes.
 
-The server exposes usage data as part of the read-only inventory response so the client receives one coherent snapshot. The response includes:
+The server exposes usage data through a new read-only `GET /api/usage` endpoint. Existing inventory and rescan responses remain unchanged. The client requests usage only when `使用排名` is selected, so ordinary library loading and existing inventory business logic are not delayed by history analysis. The response includes:
 
 - window start and end timestamps;
 - usage status: `ready` or `unavailable`;
@@ -89,7 +89,7 @@ Because current source paths and aliases can change after a rescan, cache entrie
 
 ## Loading And Failure States
 
-The ordinary Skill inventory remains usable while usage analysis runs. The `使用排名` collection shows a bounded loading state until the usage snapshot is available.
+The ordinary Skill inventory remains usable while usage analysis runs. The `使用排名` collection shows a bounded loading state until the usage snapshot is available. Leaving and returning to the ranking reuses the current successful client snapshot unless a rescan invalidates it; the retry action explicitly starts a new request.
 
 If the session directory cannot be read, the history scan fails, or no trustworthy time or identity mapping can be produced, the ranking view shows `使用数据暂不可用` with a retry action. Unknown data is never converted into zero counts. Non-fatal malformed files or ambiguous aliases produce a compact warning summary while all trustworthy results remain available.
 
@@ -127,7 +127,7 @@ The sidebar label exposes an accessible name describing the collection, not a mi
 
 ### API And Component Tests
 
-- the read-only inventory response carries window metadata and per-Skill usage without exposing task contents;
+- the new read-only usage response carries window metadata and per-Skill usage without exposing task contents;
 - the sidebar exposes `使用排名` in the confirmed position and pressed/current state;
 - selecting it renders the ranking table regardless of the saved grid/list preference;
 - rows sort by count, last use, and title in the confirmed order;
