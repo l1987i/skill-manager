@@ -23,6 +23,25 @@ import {
 } from '../helpers/client-fakes.js';
 
 describe('App inventory', () => {
+  it('renders a lazy usage ranking table with exact proportional bars', async () => {
+    const api = createFakeApi();
+    render(<App api={api} />);
+    await screen.findByText('PM Make');
+
+    expect(api.getUsage).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: '使用排名，2 项' }));
+
+    expect(await screen.findByRole('table', { name: '近 90 天 Skill 使用排名' })).toBeInTheDocument();
+    const rows = screen.getAllByRole('row');
+    expect(rows[1]).toHaveTextContent('PM Make');
+    expect(rows[1]).toHaveTextContent('12 次');
+    expect(rows[2]).toHaveTextContent('Skill Review');
+    expect(rows[2]).toHaveTextContent('0 次');
+    expect(rows[2]).toHaveTextContent('未使用');
+    expect(screen.getByRole('img', { name: 'PM Make，近 90 天使用 12 次' })).toHaveStyle({ '--usage-width': '100%' });
+    expect(api.getUsage).toHaveBeenCalledTimes(1);
+  });
+
   it('renders counts and searchable content in both grid and list views', async () => {
     render(<App api={createFakeApi(makeClientInventory())} />);
 
@@ -311,6 +330,7 @@ describe('App inventory', () => {
     expect(initialNavigationLabels).toEqual([
       '全部技能，5 项',
       '收藏，2 项',
+      '使用排名，5 项',
       '无标签，1 项',
       '列表样式',
       '标签样式',

@@ -96,6 +96,31 @@ export interface InventoryResponse {
   updatedAt: IsoTimestamp;
 }
 
+export interface SkillUsageRecord {
+  skillId: string;
+  count: number;
+  lastUsedAt: IsoTimestamp | null;
+}
+
+export interface UsageReadyResponse {
+  status: 'ready';
+  windowStartedAt: IsoTimestamp;
+  windowEndedAt: IsoTimestamp;
+  skills: SkillUsageRecord[];
+  warnings: string[];
+}
+
+export interface UsageUnavailableResponse {
+  status: 'unavailable';
+  windowStartedAt: IsoTimestamp;
+  windowEndedAt: IsoTimestamp;
+  skills: [];
+  warnings: string[];
+  message: string;
+}
+
+export type UsageResponse = UsageReadyResponse | UsageUnavailableResponse;
+
 export interface UpdateSkillStateRequest {
   favorite?: boolean;
   tagIds?: string[];

@@ -4,10 +4,12 @@ import {
   Inbox,
   Library,
   List,
+  ChartNoAxesColumnIncreasing,
   Star,
   Tag as TagIcon,
   Tags,
 } from 'lucide-react';
+import type { MouseEvent } from 'react';
 
 import type { Tag } from '../../shared/types.js';
 import type {
@@ -43,7 +45,17 @@ export const Sidebar = ({
   onTagDisplayChange,
   health,
   onHealthToggle,
-}: SidebarProps) => (
+}: SidebarProps) => {
+  const changeTagDisplay = (
+    event: MouseEvent<HTMLButtonElement>,
+    display: TagDisplayMode,
+  ): void => {
+    const navigation = event.currentTarget.closest('nav');
+    if (navigation !== null) navigation.scrollLeft = 0;
+    onTagDisplayChange(display);
+  };
+
+  return (
   <aside className={`sidebar tag-display-${tagDisplay}`}>
     <div className="sidebar-title">
       <Library aria-hidden="true" size={18} />
@@ -73,6 +85,16 @@ export const Sidebar = ({
         </button>
         <button
           type="button"
+          aria-label={`使用排名，${counts.all} 项`}
+          aria-current={scope === 'usage-ranking' ? 'page' : undefined}
+          onClick={() => onScopeChange('usage-ranking')}
+        >
+          <ChartNoAxesColumnIncreasing aria-hidden="true" size={16} />
+          <span>使用排名</span>
+          <span aria-hidden="true">{counts.all}</span>
+        </button>
+        <button
+          type="button"
           aria-label={`无标签，${counts.untagged} 项`}
           aria-current={scope === 'untagged' ? 'page' : undefined}
           onClick={() => onScopeChange('untagged')}
@@ -95,7 +117,7 @@ export const Sidebar = ({
               aria-label="列表样式"
               title="列表样式"
               aria-pressed={tagDisplay === 'list'}
-              onClick={() => onTagDisplayChange('list')}
+              onClick={(event) => changeTagDisplay(event, 'list')}
             >
               <List aria-hidden="true" size={16} />
             </button>
@@ -104,7 +126,7 @@ export const Sidebar = ({
               aria-label="标签样式"
               title="标签样式"
               aria-pressed={tagDisplay === 'chips'}
-              onClick={() => onTagDisplayChange('chips')}
+              onClick={(event) => changeTagDisplay(event, 'chips')}
             >
               <Tags aria-hidden="true" size={16} />
             </button>
@@ -193,4 +215,5 @@ export const Sidebar = ({
       </div>
     </nav>
   </aside>
-);
+  );
+};

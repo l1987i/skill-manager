@@ -3,6 +3,7 @@ import { defineConfig, devices } from '@playwright/test';
 import {
   E2E_DATA_DIRECTORY,
   E2E_ROOTS,
+  E2E_SESSIONS_DIRECTORY,
 } from './tests/e2e/fixture.js';
 
 const port = 43128;
@@ -37,6 +38,7 @@ export default defineConfig({
       SKILL_MANAGER_ROOTS: JSON.stringify(E2E_ROOTS),
       SKILL_MANAGER_DATA_DIR: E2E_DATA_DIRECTORY,
       SKILL_MANAGER_PORT: String(port),
+      SKILL_MANAGER_SESSIONS_DIR: E2E_SESSIONS_DIRECTORY,
     },
   },
 });

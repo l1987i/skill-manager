@@ -239,6 +239,7 @@ describe('Sidebar', () => {
     expect(labels).toEqual([
       '全部技能，8 项',
       '收藏，3 项',
+      '使用排名，8 项',
       '无标签，2 项',
       '列表样式',
       '标签样式',
@@ -255,7 +256,7 @@ describe('Sidebar', () => {
 
   it('reports display changes with accurate pressed states and titles', () => {
     const onTagDisplayChange = vi.fn();
-    render(
+    const { container } = render(
       <Sidebar
         {...sidebarProps}
         onTagDisplayChange={onTagDisplayChange}
@@ -274,8 +275,11 @@ describe('Sidebar', () => {
     expect(chipButton).toHaveAttribute('title', '标签样式');
     expect(chipButton).toHaveAttribute('aria-pressed', 'false');
 
+    const nav = container.querySelector('nav')!;
+    nav.scrollLeft = 21;
     fireEvent.click(chipButton);
 
+    expect(nav.scrollLeft).toBe(0);
     expect(onTagDisplayChange).toHaveBeenCalledWith('chips');
   });
 

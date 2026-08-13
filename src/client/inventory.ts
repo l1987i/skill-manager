@@ -17,7 +17,7 @@ const SOURCE_SEARCH_LABELS: Record<SourceKind, string> = {
 };
 
 export type HealthFilter = 'healthy' | 'warning';
-export type ScopeFilter = 'all' | 'favorites' | 'untagged';
+export type ScopeFilter = 'all' | 'favorites' | 'usage-ranking' | 'untagged';
 export type ViewMode = 'grid' | 'list';
 export type TagDisplayMode = 'list' | 'chips';
 
@@ -82,6 +82,7 @@ export const skillHasWarning = (skill: SkillRecord): boolean =>
 const matchesScope = (skill: SkillRecord, scope: ScopeFilter): boolean => {
   switch (scope) {
     case 'all':
+    case 'usage-ranking':
       return true;
     case 'favorites':
       return skill.favorite;
@@ -220,7 +221,10 @@ const isHealthFilter = (value: unknown): value is HealthFilter =>
   value === 'healthy' || value === 'warning';
 
 const isScopeFilter = (value: unknown): value is ScopeFilter =>
-  value === 'all' || value === 'favorites' || value === 'untagged';
+  value === 'all' ||
+  value === 'favorites' ||
+  value === 'usage-ranking' ||
+  value === 'untagged';
 
 const isStringArray = (value: unknown): value is string[] =>
   Array.isArray(value) && value.every((item) => typeof item === 'string');

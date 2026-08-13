@@ -774,6 +774,104 @@ textarea:focus-visible {
   list-style: none;
 }
 
+.usage-table-shell {
+  width: 100%;
+  overflow: hidden;
+  border: 1px solid var(--color-border);
+  border-radius: 6px;
+  background: var(--color-container);
+}
+
+.usage-table {
+  width: 100%;
+  border-collapse: collapse;
+  table-layout: fixed;
+}
+
+.usage-table th,
+.usage-table td {
+  padding: 12px 14px;
+  border-bottom: 1px solid var(--color-border);
+  text-align: left;
+  vertical-align: middle;
+}
+
+.usage-table th {
+  color: var(--color-text-secondary);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.usage-table th:nth-child(1) { width: 31%; }
+.usage-table th:nth-child(2) { width: 18%; }
+.usage-table th:nth-child(3) { width: 18%; text-align: right; }
+.usage-table th:nth-child(4) { width: 33%; }
+
+.usage-table tbody tr:last-child td { border-bottom: 0; }
+.usage-table tbody tr:hover,
+.usage-table tbody tr.is-selected { background: var(--color-primary-soft); }
+
+.usage-skill-cell button {
+  display: flex;
+  width: 100%;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  flex-direction: column;
+  align-items: flex-start;
+  text-align: left;
+}
+
+.usage-skill-cell strong,
+.usage-skill-cell span {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.usage-skill-cell span { color: var(--color-text-secondary); font-size: 12px; }
+.usage-source-cell .source-badge { margin: 2px 4px 2px 0; }
+.usage-count-cell { text-align: right !important; font-variant-numeric: tabular-nums; }
+
+.usage-bar {
+  display: grid;
+  grid-template-columns: minmax(72px, 1fr) auto;
+  gap: 8px;
+  align-items: center;
+}
+
+.usage-bar-track {
+  display: block;
+  height: 8px;
+  overflow: hidden;
+  border-radius: 3px;
+  background: var(--color-fill);
+}
+
+.usage-bar-fill {
+  display: block;
+  width: var(--usage-width);
+  height: 100%;
+  background: var(--color-primary);
+}
+
+.usage-zero-label { color: var(--color-text-secondary); font-size: 12px; white-space: nowrap; }
+
+@media (max-width: 640px) {
+  .usage-table th,
+  .usage-table td { padding: 10px 8px; }
+  .usage-table th:nth-child(1) { width: 37%; }
+  .usage-table th:nth-child(2),
+  .usage-table td:nth-child(2) { display: none; }
+  .usage-table th:nth-child(3) { width: 23%; }
+  .usage-table th:nth-child(4) { width: 40%; }
+  .usage-bar { grid-template-columns: minmax(48px, 1fr); }
+  .usage-zero-label { display: none; }
+}
+
 .skill-row {
   position: relative;
   display: grid;

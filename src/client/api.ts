@@ -9,10 +9,12 @@ import type {
   UpdateTagResponse,
   UpdateSkillStateRequest,
   UpdateSkillStateResponse,
+  UsageResponse,
 } from '../shared/types.js';
 
 export interface SkillManagerApi {
   getInventory(): Promise<InventoryResponse>;
+  getUsage(): Promise<UsageResponse>;
   rescan(): Promise<InventoryResponse>;
   updateSkill(
     id: string,
@@ -112,6 +114,12 @@ export const createBrowserApi = (
         headers: { Accept: 'application/json' },
       });
       return parseResponse<InventoryResponse>(response);
+    },
+    async getUsage() {
+      const response = await fetch('/api/usage', {
+        headers: { Accept: 'application/json' },
+      });
+      return parseResponse<UsageResponse>(response);
     },
     async rescan() {
       return (await mutate<RescanResponse>('/api/scan', 'POST', {})).inventory;

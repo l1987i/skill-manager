@@ -586,6 +586,36 @@ test.describe.serial('Skill Manager real browser workflow', () => {
     assertSourceSnapshotUnchanged(sourceBefore, sourceAfter);
   });
 
+  test('shows usage ranking with proportional bars and zero-use Skills', async ({
+    page,
+  }) => {
+    await resetUiPreferences(page);
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto('/');
+    await page.getByRole('button', { name: /使用排名/u }).click();
+
+    const table = page.getByRole('table', { name: '近 90 天 Skill 使用排名' });
+    await expect(table).toBeVisible();
+    const rows = table.getByRole('row');
+    await expect(rows.nth(1)).toContainText(sharedTitle);
+    await expect(rows.nth(1)).toContainText('12 次');
+    await expect(rows.nth(2)).toContainText('generated-helper');
+    await expect(rows.nth(2)).toContainText('4 次');
+    await expect(table.getByText('未使用').first()).toBeVisible();
+
+    const widths = await table.locator('.usage-bar-fill').evaluateAll((fills) =>
+      fills.slice(0, 2).map((fill) => fill.getBoundingClientRect().width),
+    );
+    expect(widths[0]!).toBeGreaterThan(widths[1]! * 2.9);
+    expect(widths[0]!).toBeLessThan(widths[1]! * 3.1);
+    await expectNonblankLayout(page);
+
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expect(rows.nth(1)).toContainText('12 次');
+    await expect(rows.nth(1).locator('.usage-bar-track')).toBeVisible();
+    await expectNonblankLayout(page);
+  });
+
   test('loads automatic tags and filters by source, status, search, and AND tag selection', async ({
     page,
   }) => {

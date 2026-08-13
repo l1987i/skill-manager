@@ -11,6 +11,7 @@ import type {
   SkillRecord,
   UpdateSkillStateRequest,
   UserData,
+  UsageResponse,
 } from '../shared/types.js';
 import { scanRoots, type ScanRootDescriptor } from './scanner.js';
 import { StoreError, UserStore } from './store.js';
@@ -26,6 +27,7 @@ export interface AppDependencies {
   logger?: Pick<Console, 'info' | 'warn' | 'error'>;
   clock?: () => Date;
   remoteAddress?: (request: Request) => string | undefined;
+  usage?: (skills: readonly SkillRecord[]) => Promise<UsageResponse>;
 }
 
 const errorBody = (code: string, message: string): MutationErrorResponse => ({
@@ -394,6 +396,27 @@ export const createApp = (deps: AppDependencies): express.Express => {
       response.json(await inventory());
     } catch (error) {
       next(error);
+    }
+  });
+
+  app.get('/api/usage', async (_request, response) => {
+    const now = deps.clock?.() ?? new Date();
+    const unavailable: UsageResponse = {
+      status: 'unavailable',
+      windowStartedAt: new Date(now.getTime() - 90 * 24 * 60 * 60 * 1_000).toISOString(),
+      windowEndedAt: now.toISOString(),
+      skills: [],
+      warnings: [],
+      message: '使用数据暂不可用。',
+    };
+    if (deps.usage === undefined) {
+      response.json(unavailable);
+      return;
+    }
+    try {
+      response.json(await deps.usage((await inventory()).skills));
+    } catch {
+      response.json(unavailable);
     }
   });
 

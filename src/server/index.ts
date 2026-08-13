@@ -10,6 +10,7 @@ import {
   type FileHandle,
 } from 'node:fs/promises';
 import path from 'node:path';
+import os from 'node:os';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import type express from 'express';
@@ -22,6 +23,7 @@ import {
   type ManagerConfig,
 } from './config.js';
 import { UserStore } from './store.js';
+import { analyzeSkillUsage } from './usage.js';
 
 export type StartupErrorCode =
   | 'PORT_IN_USE'
@@ -81,7 +83,15 @@ export interface ProductionDependencies {
   staticClientPath: string;
   logger: StartupLogger;
   scan: AppDependencies['scan'] | undefined;
+  usage: NonNullable<AppDependencies['usage']>;
 }
+
+const sessionsDirectoryFor = (
+  homeDirectory: string | undefined,
+  environment: Readonly<Record<string, string | undefined>> | undefined,
+): string =>
+  (environment ?? process.env).SKILL_MANAGER_SESSIONS_DIR ??
+  path.join(homeDirectory ?? os.homedir(), '.codex', 'sessions');
 
 export interface TokenFileOptions {
   writeToken?: (handle: FileHandle, contents: string) => Promise<void>;
@@ -282,6 +292,11 @@ export const createProductionDependencies = async (
       options.staticClientPath ?? DEFAULT_STATIC_CLIENT_PATH,
     logger: options.logger ?? console,
     scan: options.scan,
+    usage: (skills) => analyzeSkillUsage({
+      sessionsDirectory: sessionsDirectoryFor(options.homeDirectory, options.environment),
+      cachePath: path.join(config.applicationSupportDirectory, 'usage-cache.json'),
+      skills,
+    }),
   };
 };
 
@@ -345,6 +360,11 @@ export const startServer = async (
       options.staticClientPath ??
       DEFAULT_STATIC_CLIENT_PATH,
     logger,
+    usage: production?.usage ?? ((skills) => analyzeSkillUsage({
+      sessionsDirectory: sessionsDirectoryFor(options.homeDirectory, options.environment),
+      cachePath: path.join(config.applicationSupportDirectory, 'usage-cache.json'),
+      skills,
+    })),
   };
   const scan = production?.scan ?? options.scan;
   if (scan !== undefined) appDependencies.scan = scan;

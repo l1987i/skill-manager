@@ -16,6 +16,7 @@ export interface ToolbarProps {
   scanning: boolean;
   rescanBlockedReason: string;
   onRescan: () => void;
+  ranking?: boolean;
 }
 
 export const Toolbar = ({
@@ -31,6 +32,7 @@ export const Toolbar = ({
   scanning,
   rescanBlockedReason,
   onRescan,
+  ranking = false,
 }: ToolbarProps) => (
   <div className="toolbar">
     <label className="search-control">
@@ -116,7 +118,7 @@ export const Toolbar = ({
         {rescanBlockedReason}
       </p>
     )}
-    <div className="segmented-control" role="group" aria-label="视图方式">
+    {!ranking && <div className="segmented-control" role="group" aria-label="视图方式">
       <button
         type="button"
         title="网格视图"
@@ -135,6 +137,6 @@ export const Toolbar = ({
       >
         <List aria-hidden="true" size={18} />
       </button>
-    </div>
+    </div>}
   </div>
 );

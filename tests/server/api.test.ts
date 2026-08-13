@@ -217,6 +217,36 @@ describe('skill manager API authentication', () => {
 });
 
 describe('skill manager API request perimeter', () => {
+  it('serves aggregate usage through a read-only endpoint', async () => {
+    const usage = vi.fn(async () => ({
+      status: 'ready' as const,
+      windowStartedAt: '2026-05-15T00:00:00.000Z',
+      windowEndedAt: '2026-08-13T00:00:00.000Z',
+      skills: [{ skillId: 'skill-one', count: 3, lastUsedAt: '2026-08-12T00:00:00.000Z' }],
+      warnings: [],
+    }));
+    const app = createApp({
+      token: TEST_TOKEN,
+      roots: [],
+      scan: async () => makeSnapshot(),
+      store: await createTestStore(),
+      usage,
+    });
+
+    const response = await request(app)
+      .get('/api/usage')
+      .set('Host', 'localhost:43127');
+
+    expect(response.status).toBe(200);
+    expect(response.body.skills).toEqual([
+      { skillId: 'skill-one', count: 3, lastUsedAt: '2026-08-12T00:00:00.000Z' },
+    ]);
+    expect(JSON.stringify(response.body)).not.toContain('/sessions/');
+    expect(usage).toHaveBeenCalledWith([
+      expect.objectContaining({ id: 'skill-one' }),
+    ]);
+  });
+
   it('reports health without requiring a mutation token', async () => {
     const app = createApp({
       token: TEST_TOKEN,

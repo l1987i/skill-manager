@@ -6,6 +6,7 @@ import type { ScanRootDescriptor } from '../../src/server/scanner.js';
 
 export const E2E_RUNTIME = path.resolve('test-results', 'e2e-runtime');
 export const E2E_DATA_DIRECTORY = path.join(E2E_RUNTIME, 'data');
+export const E2E_SESSIONS_DIRECTORY = path.join(E2E_RUNTIME, 'sessions');
 export const E2E_SCREENSHOT_DIRECTORY = path.resolve(
   'test-results',
   'screenshots',
@@ -49,6 +50,7 @@ export const createE2eFixture = async (): Promise<void> => {
   await rm(E2E_RUNTIME, { recursive: true, force: true });
   await mkdir(E2E_DATA_DIRECTORY, { recursive: true });
   await mkdir(E2E_SCREENSHOT_DIRECTORY, { recursive: true });
+  await mkdir(E2E_SESSIONS_DIRECTORY, { recursive: true });
 
   await Promise.all([
     writeSkill(E2E_ROOTS[0]!.path, 'shared-workflow', sharedSkill, sharedOpenAi),
@@ -94,6 +96,29 @@ description: longest-description-search A deliberately long description with Sup
     path.join(E2E_ROOTS[0]!.path, 'escaped-data-link'),
     'dir',
   );
+
+  const usageTask = (index: number, skillPath: string): string => {
+    const timestamp = `2026-08-${String(12 - Math.min(index, 7)).padStart(2, '0')}T00:00:00.000Z`;
+    return [
+      JSON.stringify({ timestamp, type: 'session_meta', payload: { timestamp } }),
+      JSON.stringify({
+        type: 'response_item',
+        payload: {
+          type: 'custom_tool_call',
+          name: 'exec',
+          input: `sed -n '1,200p' ${skillPath}`,
+        },
+      }),
+    ].join('\n');
+  };
+  const sharedPath = path.join(E2E_ROOTS[0]!.path, 'shared-workflow', 'SKILL.md');
+  const generatedPath = path.join(E2E_ROOTS[0]!.path, 'generated-helper', 'SKILL.md');
+  await Promise.all([
+    ...Array.from({ length: 12 }, (_, index) =>
+      writeFile(path.join(E2E_SESSIONS_DIRECTORY, `shared-${index}.jsonl`), usageTask(index, sharedPath))),
+    ...Array.from({ length: 4 }, (_, index) =>
+      writeFile(path.join(E2E_SESSIONS_DIRECTORY, `generated-${index}.jsonl`), usageTask(index, generatedPath))),
+  ]);
 };
 
 const startedDirectly =

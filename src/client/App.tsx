@@ -5,6 +5,7 @@ import type {
   InventoryResponse,
   ScanSnapshot,
   UpdateSkillStateRequest,
+  UsageResponse,
 } from '../shared/types.js';
 import { ApiError, createBrowserApi, type SkillManagerApi } from './api.js';
 import { TagDialog } from './components/TagDialog.js';
@@ -13,6 +14,7 @@ import { Sidebar } from './components/Sidebar.js';
 import { SkillGrid } from './components/SkillGrid.js';
 import { SkillList } from './components/SkillList.js';
 import { Toolbar } from './components/Toolbar.js';
+import { UsageRankingTable } from './components/UsageRankingTable.js';
 import {
   DEFAULT_PREFERENCES,
   deriveInventoryCounts,
@@ -109,6 +111,8 @@ export const App = ({ api }: AppProps) => {
   const [tagBusy, setTagBusy] = useState(false);
   const [tagError, setTagError] = useState('');
   const [scanNoticesOpen, setScanNoticesOpen] = useState(false);
+  const [usage, setUsage] = useState<UsageResponse | null>(null);
+  const [usageLoading, setUsageLoading] = useState(false);
   const apiGeneration = useRef(0);
   const activeScan = useRef<number | null>(null);
   const nextScanId = useRef(0);
@@ -166,6 +170,8 @@ export const App = ({ api }: AppProps) => {
     setTagBusy(false);
     setTagError('');
     setScanNoticesOpen(false);
+    setUsage(null);
+    setUsageLoading(false);
     setLoadState('loading');
     void managerApi.getInventory().then(
       (next) => {
@@ -183,6 +189,32 @@ export const App = ({ api }: AppProps) => {
       }
     };
   }, [acceptInventory, managerApi]);
+
+  useEffect(() => {
+    if (preferences.scope !== 'usage-ranking' || usage !== null || usageLoading) return;
+    const generation = apiGeneration.current;
+    setUsageLoading(true);
+    void managerApi.getUsage().then(
+      (next) => {
+        if (apiGeneration.current === generation) setUsage(next);
+      },
+      () => {
+        if (apiGeneration.current === generation) {
+          const now = new Date();
+          setUsage({
+            status: 'unavailable',
+            windowStartedAt: new Date(now.getTime() - 90 * 24 * 60 * 60 * 1_000).toISOString(),
+            windowEndedAt: now.toISOString(),
+            skills: [],
+            warnings: [],
+            message: '使用数据暂不可用。',
+          });
+        }
+      },
+    ).finally(() => {
+      if (apiGeneration.current === generation) setUsageLoading(false);
+    });
+  }, [managerApi, preferences.scope, usage, usageLoading]);
 
   useEffect(() => {
     savePreferences(window.localStorage, preferences);
@@ -591,6 +623,7 @@ export const App = ({ api }: AppProps) => {
         return;
       }
       acceptInventory(next);
+      setUsage(null);
       setScanMessage(`扫描完成，共 ${next.skills.length} 个技能`);
     } catch (error) {
       if (
@@ -732,6 +765,7 @@ export const App = ({ api }: AppProps) => {
             scanning={scanning}
             rescanBlockedReason={rescanBlockedReason}
             onRescan={() => void rescan()}
+            ranking={preferences.scope === 'usage-ranking'}
           />
           {scanNotices.total > 0 && (
             <section className="scan-notices" aria-label="扫描提示">
@@ -771,7 +805,14 @@ export const App = ({ api }: AppProps) => {
           )}
           {scanError.length > 0 && <p role="alert">{scanError}</p>}
           {scanMessage.length > 0 && <p aria-live="polite">{scanMessage}</p>}
-          {inventory.skills.length === 0 ? (
+          {preferences.scope === 'usage-ranking' && usageLoading ? (
+            <div className="empty-state" aria-busy="true"><h2>正在统计使用次数…</h2></div>
+          ) : preferences.scope === 'usage-ranking' && usage?.status === 'unavailable' ? (
+            <div className="empty-state">
+              <h2>{usage.message}</h2>
+              <button type="button" onClick={() => setUsage(null)}>重试</button>
+            </div>
+          ) : inventory.skills.length === 0 ? (
             <div className="empty-state">
               <h2>尚未发现技能</h2>
               <p>检查技能目录后重新扫描。</p>
@@ -780,6 +821,13 @@ export const App = ({ api }: AppProps) => {
             <div className="empty-state">
               <h2>没有符合条件的技能</h2>
             </div>
+          ) : preferences.scope === 'usage-ranking' && usage?.status === 'ready' ? (
+            <UsageRankingTable
+              skills={visibleSkills}
+              usage={usage.skills}
+              selectedSkillId={selectedSkillId}
+              onSelect={selectSkill}
+            />
           ) : preferences.view === 'grid' ? (
             <SkillGrid
               skills={visibleSkills}

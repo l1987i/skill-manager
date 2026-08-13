@@ -12,6 +12,7 @@ import type {
   UpdateTagResponse,
   UpdateSkillStateRequest,
   UpdateSkillStateResponse,
+  UsageResponse,
 } from '../../src/shared/types.js';
 
 export const makeClientSkill = (
@@ -128,6 +129,7 @@ export const makeClientInventory = (
 
 export interface FakeSkillManagerApi extends SkillManagerApi {
   getInventory: ReturnType<typeof vi.fn<SkillManagerApi['getInventory']>>;
+  getUsage: ReturnType<typeof vi.fn<SkillManagerApi['getUsage']>>;
   rescan: ReturnType<typeof vi.fn<SkillManagerApi['rescan']>>;
   updateSkill: ReturnType<typeof vi.fn<SkillManagerApi['updateSkill']>>;
   createTag: ReturnType<
@@ -149,6 +151,16 @@ export interface FakeSkillManagerApi extends SkillManagerApi {
 
 export const createFakeApi = (
   inventory: InventoryResponse = makeClientInventory(),
+  usage: UsageResponse = {
+    status: 'ready',
+    windowStartedAt: '2026-05-15T00:00:00.000Z',
+    windowEndedAt: '2026-08-13T00:00:00.000Z',
+    skills: [
+      { skillId: 'pm-make', count: 12, lastUsedAt: '2026-08-12T00:00:00.000Z' },
+      { skillId: 'skill-review', count: 0, lastUsedAt: null },
+    ],
+    warnings: [],
+  },
 ): FakeSkillManagerApi => {
   let current = structuredClone(inventory);
   let nextTag = 1;
@@ -168,6 +180,7 @@ export const createFakeApi = (
   };
   const api: FakeSkillManagerApi = {
     getInventory: vi.fn(async () => structuredClone(current)),
+    getUsage: vi.fn(async () => structuredClone(usage)),
     rescan: vi.fn(async () => structuredClone(current)),
     updateSkill: vi.fn(
       async (

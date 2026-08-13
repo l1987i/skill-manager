@@ -25,6 +25,7 @@ import {
 import { UserStore } from '../../src/server/store.js';
 import { BUILTIN_TAGS } from '../../src/server/tagger.js';
 import { makeSnapshot } from '../helpers/server-fakes.js';
+import { makeSkill } from '../helpers/server-fakes.js';
 
 const configFor = (directory: string): ManagerConfig => ({
   port: 43127,
@@ -132,6 +133,65 @@ describe('manager token file', () => {
 });
 
 describe('server startup', () => {
+  it('uses the process session-directory override for production usage', async () => {
+    const homeDirectory = await mkdtemp(
+      path.join(os.tmpdir(), 'skill-production-home-'),
+    );
+    const applicationSupportDirectory = path.join(homeDirectory, 'app-support');
+    const sessionsDirectory = path.join(homeDirectory, 'fixture-sessions');
+    const sourcePath = path.join(homeDirectory, 'skills', 'sample', 'SKILL.md');
+    await mkdir(applicationSupportDirectory, { recursive: true });
+    await mkdir(sessionsDirectory, { recursive: true });
+    await writeFile(
+      path.join(sessionsDirectory, 'task.jsonl'),
+      [
+        JSON.stringify({
+          type: 'session_meta',
+          payload: { timestamp: '2026-08-12T00:00:00.000Z' },
+        }),
+        JSON.stringify({
+          type: 'response_item',
+          payload: {
+            type: 'custom_tool_call',
+            input: `sed -n '1,200p' ${sourcePath}`,
+          },
+        }),
+      ].join('\n'),
+    );
+
+    vi.stubEnv('SKILL_MANAGER_SESSIONS_DIR', sessionsDirectory);
+    try {
+      const dependencies = await createProductionDependencies({
+        homeDirectory,
+        applicationSupportDirectory,
+      });
+      const usage = await dependencies.usage([
+        makeSkill({
+          sources: [
+            {
+              kind: 'custom',
+              root: path.dirname(path.dirname(sourcePath)),
+              path: sourcePath,
+              healthy: true,
+              warnings: [],
+            },
+          ],
+        }),
+      ]);
+
+      expect(usage.status).toBe('ready');
+      expect(usage.skills).toEqual([
+        {
+          skillId: 'skill-one',
+          count: 1,
+          lastUsedAt: '2026-08-12T00:00:00.000Z',
+        },
+      ]);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   it('binds only the fixed production host and port without logging secrets or paths', async () => {
     const directory = await mkdtemp(path.join(os.tmpdir(), 'skill-entry-'));
     const config = configFor(directory);
