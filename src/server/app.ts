@@ -14,6 +14,7 @@ import type {
   UsageResponse,
 } from '../shared/types.js';
 import { scanRoots, type ScanRootDescriptor } from './scanner.js';
+import { SkillInstallError } from './installer.js';
 import { StoreError, UserStore } from './store.js';
 import { PRODUCTION_PORT } from './config.js';
 
@@ -28,6 +29,10 @@ export interface AppDependencies {
   clock?: () => Date;
   remoteAddress?: (request: Request) => string | undefined;
   usage?: (skills: readonly SkillRecord[]) => Promise<UsageResponse>;
+  installSkill?: (request: {
+    url: string;
+    installedCanonicalNames: string[];
+  }) => Promise<{ canonicalName: string }>;
 }
 
 const errorBody = (code: string, message: string): MutationErrorResponse => ({
@@ -139,6 +144,14 @@ const validTagOrderBody = (
   value.orderedTagIds.every(
     (id) => typeof id === 'string' && id.trim().length > 0,
   );
+
+const validInstallSkillBody = (
+  value: unknown,
+): value is { url: string } =>
+  isObject(value) &&
+  hasExactKeys(value, ['url']) &&
+  typeof value.url === 'string' &&
+  value.url.trim().length > 0;
 
 const sendInvalidInput = (response: Response): void => {
   response.status(400).json(errorBody('INVALID_INPUT', '请求内容无效。'));
@@ -450,6 +463,44 @@ export const createApp = (deps: AppDependencies): express.Express => {
     }
   });
 
+  app.post('/api/skills/install', async (request, response, next) => {
+    if (!validInstallSkillBody(request.body)) {
+      sendInvalidInput(response);
+      return;
+    }
+    if (deps.installSkill === undefined) {
+      response
+        .status(503)
+        .json(errorBody('INSTALL_UNAVAILABLE', 'Skill 安装功能暂不可用。'));
+      return;
+    }
+    try {
+      const before = await inventory();
+      const installed = await deps.installSkill({
+        url: request.body.url.trim(),
+        installedCanonicalNames: before.skills.map(
+          ({ canonicalName }) => canonicalName,
+        ),
+      });
+      const refreshed = await inventory(true);
+      const skill = refreshed.skills.find(
+        ({ canonicalName }) => canonicalName === installed.canonicalName,
+      );
+      if (skill === undefined) {
+        response.status(500).json(
+          errorBody(
+            'INSTALL_NOT_DISCOVERED',
+            'Skill 已写入，但重新扫描后未能识别。',
+          ),
+        );
+        return;
+      }
+      response.status(201).json({ skill, inventory: refreshed });
+    } catch (error) {
+      next(error);
+    }
+  });
+
   app.patch(
     '/api/skills/:id',
     async (request: Request<{ id: string }>, response) => {
@@ -615,6 +666,24 @@ export const createApp = (deps: AppDependencies): express.Express => {
         .json(
           errorBody('STORE_ERROR', '用户数据暂时无法读取或保存。'),
         );
+      return;
+    }
+    if (error instanceof SkillInstallError) {
+      const status =
+        error.code === 'INVALID_GITHUB_URL'
+          ? 400
+          : error.code === 'SKILL_ALREADY_INSTALLED'
+            ? 409
+            : error.code === 'SKILL_NOT_FOUND' ||
+                error.code === 'MULTIPLE_SKILLS_FOUND' ||
+                error.code === 'INVALID_SKILL' ||
+                error.code === 'UNSAFE_SKILL'
+              ? 422
+              : error.code === 'DOWNLOAD_FAILED' ||
+                  error.code === 'LOCALIZATION_FAILED'
+                ? 502
+                : 500;
+      response.status(status).json(errorBody(error.code, error.message));
       return;
     }
     const errorCode = unknownErrorCode(error);

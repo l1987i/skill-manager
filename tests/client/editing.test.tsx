@@ -1037,3 +1037,86 @@ describe('edit lifecycle guards', () => {
     expect(consoleError).not.toHaveBeenCalled();
   });
 });
+
+describe('Skill installation', () => {
+  it('installs from a GitHub address, returns to all Skills, and marks the new item', async () => {
+    const initial = makeClientInventory();
+    const installed = makeClientSkill({
+      id: 'visual-memory-translator',
+      canonicalName: 'visual-memory-translator',
+      title: '视觉记忆转译',
+      description: '将照片或句子转译为克制留白的视觉记忆页',
+      sources: [
+        {
+          kind: 'cc-switch',
+          root: '/safe/cc-switch',
+          path: '/safe/cc-switch/visual-memory-translator/SKILL.md',
+          healthy: true,
+          warnings: [],
+        },
+      ],
+    });
+    const next = makeClientInventory({
+      skills: [...initial.skills, installed],
+      scan: {
+        ...initial.scan,
+        skills: [...initial.scan.skills, installed],
+      },
+    });
+    const api = createFakeApi(initial) as ReturnType<typeof createFakeApi> & {
+      installSkill: ReturnType<typeof vi.fn>;
+    };
+    api.installSkill = vi.fn(async (_url: string) => ({
+      skill: installed,
+      inventory: next,
+    }));
+    render(<App api={api} />);
+    fireEvent.click(await screen.findByRole('button', { name: /收藏，/u }));
+
+    fireEvent.click(screen.getByRole('button', { name: '安装 Skill' }));
+    fireEvent.change(screen.getByRole('textbox', { name: 'Skill 地址' }), {
+      target: {
+        value:
+          'https://github.com/TanShilongMario/visual-memory-translator-SKILL',
+      },
+    });
+    fireEvent.click(screen.getByRole('button', { name: '安装' }));
+
+    expect(await screen.findByRole('button', { name: '视觉记忆转译' })).toBeInTheDocument();
+    expect(screen.getByText('新增')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /全部技能，3 项/u })).toHaveAttribute(
+      'aria-current',
+      'page',
+    );
+    expect(screen.queryByRole('dialog', { name: '安装 Skill' })).not.toBeInTheDocument();
+    expect(api.installSkill).toHaveBeenCalledWith(
+      'https://github.com/TanShilongMario/visual-memory-translator-SKILL',
+    );
+  });
+
+  it('keeps the dialog open and explains when a Skill is already installed', async () => {
+    const api = createFakeApi() as ReturnType<typeof createFakeApi> & {
+      installSkill: ReturnType<typeof vi.fn>;
+    };
+    api.installSkill = vi.fn(async (_url: string) => {
+      throw new ApiError(
+        'SKILL_ALREADY_INSTALLED',
+        '该 Skill 已安装，无需重复安装。',
+        409,
+      );
+    });
+    render(<App api={api} />);
+    await screen.findByRole('button', { name: 'PM Make' });
+
+    fireEvent.click(screen.getByRole('button', { name: '安装 Skill' }));
+    fireEvent.change(screen.getByRole('textbox', { name: 'Skill 地址' }), {
+      target: { value: 'github.com/example/existing-skill' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: '安装' }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      '该 Skill 已安装，无需重复安装。',
+    );
+    expect(screen.getByRole('dialog', { name: '安装 Skill' })).toBeInTheDocument();
+  });
+});

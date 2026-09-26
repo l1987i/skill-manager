@@ -171,6 +171,15 @@ export interface RescanResponse {
   inventory: InventoryResponse;
 }
 
+export interface InstallSkillRequest {
+  url: string;
+}
+
+export interface InstallSkillResponse {
+  skill: SkillRecord;
+  inventory: InventoryResponse;
+}
+
 export interface MutationErrorResponse {
   error: {
     code: string;

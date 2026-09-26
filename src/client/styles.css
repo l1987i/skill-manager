@@ -131,6 +131,7 @@ textarea:focus-visible {
 }
 
 .manage-tags-button,
+.install-skill-button,
 .favorite-button {
   display: inline-flex;
   align-items: center;
@@ -725,6 +726,41 @@ textarea:focus-visible {
   margin: 0 48px 5px 0;
 }
 
+.skill-title-line {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 6px;
+}
+
+.skill-title-line h2 {
+  flex: 1 1 auto;
+}
+
+.skill-card .skill-title-line {
+  margin: 0 48px 5px 0;
+}
+
+.skill-card .skill-title-line h2,
+.skill-row .skill-title-line h2 {
+  margin: 0;
+}
+
+.new-skill-badge {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  height: 20px;
+  padding: 0 6px;
+  border: 1px solid var(--color-primary);
+  border-radius: var(--radius-small);
+  background: var(--color-primary-soft);
+  color: var(--color-primary-active);
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1;
+}
+
 .skill-description {
   min-width: 0;
   margin: 0;
@@ -1244,7 +1280,8 @@ textarea:focus-visible {
 
 .detail-form textarea,
 .detail-tag-search input,
-.tag-dialog input {
+.tag-dialog input,
+.install-skill-dialog input {
   width: 100%;
   border: 1px solid var(--color-border);
   border-radius: var(--radius-small);
@@ -1253,14 +1290,16 @@ textarea:focus-visible {
 }
 
 .detail-tag-search input,
-.tag-dialog input {
+.tag-dialog input,
+.install-skill-dialog input {
   height: var(--control-height-lg);
   padding: 0 9px;
 }
 
 .detail-form textarea:focus-visible,
 .detail-tag-search input:focus-visible,
-.tag-dialog input:focus-visible {
+.tag-dialog input:focus-visible,
+.install-skill-dialog input:focus-visible {
   border-color: var(--color-primary);
   outline: 0;
   box-shadow: inset 0 0 0 1px var(--color-primary);
@@ -1454,6 +1493,20 @@ textarea:focus-visible {
   box-shadow: 0 8px 24px rgb(13 13 13 / 10%);
 }
 
+.install-skill-dialog {
+  display: grid;
+  grid-template-rows: auto auto;
+  width: min(500px, 100%);
+  max-height: min(720px, calc(100vh - 40px));
+  min-height: 0;
+  padding: 0;
+  overflow: hidden;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-standard);
+  background: var(--color-container);
+  box-shadow: 0 8px 24px rgb(13 13 13 / 10%);
+}
+
 .dialog-header {
   grid-row: 1;
   min-height: 52px;
@@ -1544,6 +1597,55 @@ textarea:focus-visible {
   height: var(--control-height-lg);
   min-height: var(--control-height-lg);
   border-radius: var(--radius-small);
+}
+
+.install-skill-dialog .icon-button {
+  flex-basis: var(--control-height-lg);
+  width: var(--control-height-lg);
+  min-width: var(--control-height-lg);
+  height: var(--control-height-lg);
+  min-height: var(--control-height-lg);
+  border-radius: var(--radius-small);
+}
+
+.install-skill-form {
+  display: grid;
+  gap: 16px;
+  padding: 16px;
+}
+
+.install-skill-form label {
+  display: grid;
+  gap: 6px;
+  color: var(--color-text-secondary);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.install-skill-form [role="alert"] {
+  margin: 0;
+}
+
+.install-skill-form .form-actions button {
+  height: var(--control-height-lg);
+  min-height: var(--control-height-lg);
+  min-width: 68px;
+  padding: 0 11px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-small);
+  background: var(--color-container);
+  font-size: 12px;
+}
+
+.install-skill-form .form-actions button[type="submit"] {
+  border-color: var(--color-primary-active);
+  background: var(--color-primary-active);
+  color: #ffffff;
+}
+
+.install-skill-form .form-actions button[type="submit"]:hover:not(:disabled) {
+  border-color: var(--color-primary-strong-hover);
+  background: var(--color-primary-strong-hover);
 }
 
 .tag-list li > button:not(.icon-button) {

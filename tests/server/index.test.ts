@@ -133,6 +133,43 @@ describe('manager token file', () => {
 });
 
 describe('server startup', () => {
+  it('wires the GitHub installer into a production-started server', async () => {
+    const homeDirectory = await mkdtemp(
+      path.join(os.tmpdir(), 'skill-production-home-'),
+    );
+    const applicationSupportDirectory = path.join(homeDirectory, 'app-support');
+    await mkdir(applicationSupportDirectory, { recursive: true });
+    let capturedApp: Parameters<ListenFunction>[0] | undefined;
+
+    await startServer({
+      homeDirectory,
+      applicationSupportDirectory,
+      scan: async () => makeSnapshot(),
+      listen: async (app) => {
+        capturedApp = app;
+        return { close: vi.fn() } as unknown as Server;
+      },
+      logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
+    });
+    const token = await readFile(
+      path.join(applicationSupportDirectory, 'auth-token'),
+      'utf8',
+    );
+    const response = await request(capturedApp!)
+      .post('/api/skills/install')
+      .set('Host', 'localhost:43127')
+      .set('x-skill-manager-token', token)
+      .send({ url: 'https://example.com/not-a-skill' });
+
+    expect(response.status).toBe(400);
+    expect(response.body).toEqual({
+      error: {
+        code: 'INVALID_GITHUB_URL',
+        message: '请输入有效的 GitHub Skill 地址。',
+      },
+    });
+  });
+
   it('uses the process session-directory override for production usage', async () => {
     const homeDirectory = await mkdtemp(
       path.join(os.tmpdir(), 'skill-production-home-'),

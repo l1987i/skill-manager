@@ -2,6 +2,7 @@ import type {
   CreateTagResponse,
   DeleteTagRequest,
   DeleteTagResponse,
+  InstallSkillResponse,
   InventoryResponse,
   MutationErrorResponse,
   ReorderTagsResponse,
@@ -16,6 +17,7 @@ export interface SkillManagerApi {
   getInventory(): Promise<InventoryResponse>;
   getUsage(): Promise<UsageResponse>;
   rescan(): Promise<InventoryResponse>;
+  installSkill(url: string): Promise<InstallSkillResponse>;
   updateSkill(
     id: string,
     patch: UpdateSkillStateRequest,
@@ -123,6 +125,11 @@ export const createBrowserApi = (
     },
     async rescan() {
       return (await mutate<RescanResponse>('/api/scan', 'POST', {})).inventory;
+    },
+    async installSkill(url) {
+      return mutate<InstallSkillResponse>('/api/skills/install', 'POST', {
+        url,
+      });
     },
     async updateSkill(id, patch) {
       return mutate<UpdateSkillStateResponse>(

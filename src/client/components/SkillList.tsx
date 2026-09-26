@@ -9,6 +9,7 @@ export interface SkillListProps {
   tags: readonly Tag[];
   selectedSkillId: string | null;
   onSelect: (skillId: string) => void;
+  newSkillIds?: ReadonlySet<string>;
 }
 
 const SOURCE_LABELS = {
@@ -19,7 +20,13 @@ const SOURCE_LABELS = {
   custom: '自定义',
 } as const;
 
-export const SkillList = ({ skills, tags, selectedSkillId, onSelect }: SkillListProps) => (
+export const SkillList = ({
+  skills,
+  tags,
+  selectedSkillId,
+  onSelect,
+  newSkillIds = new Set(),
+}: SkillListProps) => (
   <ul className="skill-list" data-testid="inventory-results" aria-label="技能">
     {skills.map((skill) => (
       <li key={skill.id}>
@@ -33,7 +40,10 @@ export const SkillList = ({ skills, tags, selectedSkillId, onSelect }: SkillList
               </span>
             ))}
           </div>
-          <h2 title={skill.title}>{skill.title}</h2>
+          <div className="skill-title-line">
+            <h2 title={skill.title}>{skill.title}</h2>
+            {newSkillIds.has(skill.id) && <span className="new-skill-badge">新增</span>}
+          </div>
           <p className="skill-description" title={skill.description}>{skill.description}</p>
           <TagBadges skillTagIds={skill.tagIds} tags={tags} />
           <p className="prompt-preview">{skill.prompt.text}</p>

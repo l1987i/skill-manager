@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ChevronDown, Info, Tags } from 'lucide-react';
+import { ChevronDown, Info, PackagePlus, Tags } from 'lucide-react';
 
 import type {
   InventoryResponse,
@@ -9,6 +9,7 @@ import type {
 } from '../shared/types.js';
 import { ApiError, createBrowserApi, type SkillManagerApi } from './api.js';
 import { TagDialog } from './components/TagDialog.js';
+import { InstallSkillDialog } from './components/InstallSkillDialog.js';
 import { DetailPanel } from './components/DetailPanel.js';
 import { Sidebar } from './components/Sidebar.js';
 import { SkillGrid } from './components/SkillGrid.js';
@@ -110,6 +111,12 @@ export const App = ({ api }: AppProps) => {
   const [tagDialogOpen, setTagDialogOpen] = useState(false);
   const [tagBusy, setTagBusy] = useState(false);
   const [tagError, setTagError] = useState('');
+  const [installDialogOpen, setInstallDialogOpen] = useState(false);
+  const [installBusy, setInstallBusy] = useState(false);
+  const [installError, setInstallError] = useState('');
+  const [newSkillIds, setNewSkillIds] = useState<ReadonlySet<string>>(
+    () => new Set(),
+  );
   const [scanNoticesOpen, setScanNoticesOpen] = useState(false);
   const [usage, setUsage] = useState<UsageResponse | null>(null);
   const [usageLoading, setUsageLoading] = useState(false);
@@ -122,6 +129,7 @@ export const App = ({ api }: AppProps) => {
   const activeTagMutation = useRef<number | null>(null);
   const tagRevision = useRef(0);
   const tagOpener = useRef<HTMLButtonElement>(null);
+  const installOpener = useRef<HTMLButtonElement>(null);
 
   const acceptInventory = useCallback((next: InventoryResponse): void => {
     setInventory(next);
@@ -169,6 +177,10 @@ export const App = ({ api }: AppProps) => {
     setTagDialogOpen(false);
     setTagBusy(false);
     setTagError('');
+    setInstallDialogOpen(false);
+    setInstallBusy(false);
+    setInstallError('');
+    setNewSkillIds(new Set());
     setScanNoticesOpen(false);
     setUsage(null);
     setUsageLoading(false);
@@ -243,12 +255,16 @@ export const App = ({ api }: AppProps) => {
     favoritePendingId !== null || savePendingId !== null;
   const rescanBlockedReason = tagBusy
     ? '请等待标签修改完成后再扫描'
+    : installBusy
+      ? '请等待 Skill 安装完成后再扫描'
     : skillMutationPending
       ? '请等待当前技能修改完成后再扫描'
       : detailDirty
         ? '请先保存或取消当前修改后再扫描'
         : tagDialogOpen
           ? '请完成或关闭标签管理后再扫描'
+          : installDialogOpen
+            ? '请完成或关闭 Skill 安装后再扫描'
           : '';
 
   const patchSkill = useCallback(
@@ -552,7 +568,7 @@ export const App = ({ api }: AppProps) => {
   };
 
   const openTagDialog = (): void => {
-    if (scanning) {
+    if (scanning || installBusy || installDialogOpen) {
       if (selectedSkillId !== null) {
         setDetailError({
           skillId: selectedSkillId,
@@ -587,8 +603,75 @@ export const App = ({ api }: AppProps) => {
     setTagDialogOpen(true);
   };
 
+  const closeInstallDialog = (): void => {
+    if (installBusy) return;
+    setInstallDialogOpen(false);
+    setInstallError('');
+    window.setTimeout(() => installOpener.current?.focus(), 0);
+  };
+
+  const openInstallDialog = (): void => {
+    if (
+      scanning ||
+      tagBusy ||
+      tagDialogOpen ||
+      activeSave.current !== null ||
+      activeFavorite.current !== null ||
+      detailDirty
+    ) {
+      if (selectedSkillId !== null) {
+        setDetailError({
+          skillId: selectedSkillId,
+          message: detailDirty
+            ? '请先保存或取消当前修改'
+            : '请等待当前操作完成',
+        });
+      }
+      return;
+    }
+    setDetailError(null);
+    setInstallError('');
+    setInstallDialogOpen(true);
+  };
+
+  const installSkill = async (url: string): Promise<void> => {
+    if (installBusy) return;
+    const generation = apiGeneration.current;
+    setInstallBusy(true);
+    setInstallError('');
+    setScanError('');
+    setScanMessage('');
+    try {
+      const result = await managerApi.installSkill(url);
+      if (apiGeneration.current !== generation) return;
+      acceptInventory(result.inventory);
+      setUsage(null);
+      setQuery('');
+      setPreferences((current) => ({
+        ...current,
+        scope: 'all',
+        source: null,
+        health: [],
+        selectedTagIds: [],
+      }));
+      setNewSkillIds((current) => new Set([...current, result.skill.id]));
+      setScanMessage(`已安装 ${result.skill.title}，全部技能列表已刷新`);
+      setInstallDialogOpen(false);
+      window.setTimeout(() => installOpener.current?.focus(), 0);
+    } catch (error) {
+      if (apiGeneration.current !== generation) return;
+      setInstallError(
+        error instanceof ApiError
+          ? error.message
+          : '安装失败，请检查 Skill 地址后重试。',
+      );
+    } finally {
+      if (apiGeneration.current === generation) setInstallBusy(false);
+    }
+  };
+
   useEffect(() => {
-    if (selectedSkillId === null || tagDialogOpen) return;
+    if (selectedSkillId === null || tagDialogOpen || installDialogOpen) return;
     const onKeyDown = (event: KeyboardEvent): void => {
       if (event.key === 'Escape') closeDetail();
     };
@@ -688,11 +771,22 @@ export const App = ({ api }: AppProps) => {
         <div className="header-primary">
           <h1>技能管理器</h1>
           <button
+            ref={installOpener}
+            className="install-skill-button"
+            type="button"
+            aria-label="安装 Skill"
+            disabled={scanning || tagBusy}
+            onClick={openInstallDialog}
+          >
+            <PackagePlus aria-hidden="true" size={16} />
+            安装 Skill
+          </button>
+          <button
             ref={tagOpener}
             className="manage-tags-button"
             type="button"
             aria-label="管理标签"
-            disabled={scanning}
+            disabled={scanning || installBusy}
             onClick={openTagDialog}
           >
             <Tags aria-hidden="true" size={16} />
@@ -834,6 +928,7 @@ export const App = ({ api }: AppProps) => {
               tags={inventory.tags}
               selectedSkillId={selectedSkillId}
               onSelect={selectSkill}
+              newSkillIds={newSkillIds}
             />
           ) : (
             <SkillList
@@ -841,6 +936,7 @@ export const App = ({ api }: AppProps) => {
               tags={inventory.tags}
               selectedSkillId={selectedSkillId}
               onSelect={selectSkill}
+              newSkillIds={newSkillIds}
             />
           )}
         </section>
@@ -857,7 +953,13 @@ export const App = ({ api }: AppProps) => {
               tags={inventory.tags}
               favoritePending={favoritePendingId === selectedSkill.id}
               savePending={savePendingId === selectedSkill.id}
-              writeBlocked={scanning || tagDialogOpen || tagBusy}
+              writeBlocked={
+                scanning ||
+                tagDialogOpen ||
+                tagBusy ||
+                installDialogOpen ||
+                installBusy
+              }
               modal={narrowDetail}
               error={
                 detailError?.skillId === selectedSkill.id
@@ -883,6 +985,14 @@ export const App = ({ api }: AppProps) => {
           onRename={renameTag}
           onReorder={reorderTags}
           onDelete={deleteTag}
+        />
+      )}
+      {installDialogOpen && (
+        <InstallSkillDialog
+          busy={installBusy}
+          error={installError}
+          onClose={closeInstallDialog}
+          onInstall={(url) => void installSkill(url)}
         />
       )}
     </main>

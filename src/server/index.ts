@@ -24,6 +24,7 @@ import {
 } from './config.js';
 import { UserStore } from './store.js';
 import { analyzeSkillUsage } from './usage.js';
+import { installSkillFromGitHub } from './installer.js';
 
 export type StartupErrorCode =
   | 'PORT_IN_USE'
@@ -65,6 +66,7 @@ export interface StartServerOptions {
   logger?: StartupLogger;
   listen?: ListenFunction;
   scan?: AppDependencies['scan'];
+  installSkill?: AppDependencies['installSkill'];
 }
 
 export interface ProductionDependencyOptions {
@@ -84,6 +86,7 @@ export interface ProductionDependencies {
   logger: StartupLogger;
   scan: AppDependencies['scan'] | undefined;
   usage: NonNullable<AppDependencies['usage']>;
+  installSkill: NonNullable<AppDependencies['installSkill']>;
 }
 
 const sessionsDirectoryFor = (
@@ -297,6 +300,12 @@ export const createProductionDependencies = async (
       cachePath: path.join(config.applicationSupportDirectory, 'usage-cache.json'),
       skills,
     }),
+    installSkill: (request) =>
+      installSkillFromGitHub(request, {
+        ...(options.homeDirectory === undefined
+          ? {}
+          : { homeDirectory: options.homeDirectory }),
+      }),
   };
 };
 
@@ -365,6 +374,15 @@ export const startServer = async (
       cachePath: path.join(config.applicationSupportDirectory, 'usage-cache.json'),
       skills,
     })),
+    installSkill:
+      production?.installSkill ??
+      options.installSkill ??
+      ((request) =>
+        installSkillFromGitHub(request, {
+          ...(options.homeDirectory === undefined
+            ? {}
+            : { homeDirectory: options.homeDirectory }),
+        })),
   };
   const scan = production?.scan ?? options.scan;
   if (scan !== undefined) appDependencies.scan = scan;

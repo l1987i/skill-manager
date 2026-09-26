@@ -5,6 +5,7 @@ import type {
   CreateTagResponse,
   DeleteTagRequest,
   DeleteTagResponse,
+  InstallSkillResponse,
   InventoryResponse,
   ReorderTagsResponse,
   SkillRecord,
@@ -131,6 +132,7 @@ export interface FakeSkillManagerApi extends SkillManagerApi {
   getInventory: ReturnType<typeof vi.fn<SkillManagerApi['getInventory']>>;
   getUsage: ReturnType<typeof vi.fn<SkillManagerApi['getUsage']>>;
   rescan: ReturnType<typeof vi.fn<SkillManagerApi['rescan']>>;
+  installSkill: ReturnType<typeof vi.fn<SkillManagerApi['installSkill']>>;
   updateSkill: ReturnType<typeof vi.fn<SkillManagerApi['updateSkill']>>;
   createTag: ReturnType<
     typeof vi.fn<(name: string) => Promise<CreateTagResponse>>
@@ -182,6 +184,11 @@ export const createFakeApi = (
     getInventory: vi.fn(async () => structuredClone(current)),
     getUsage: vi.fn(async () => structuredClone(usage)),
     rescan: vi.fn(async () => structuredClone(current)),
+    installSkill: vi.fn(
+      async (_url: string): Promise<InstallSkillResponse> => {
+        throw new Error('Skill installation is not configured for this test');
+      },
+    ),
     updateSkill: vi.fn(
       async (
         id: string,

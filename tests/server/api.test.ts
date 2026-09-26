@@ -8,6 +8,7 @@ import {
   createApp,
   isLoopbackAddress,
 } from '../../src/server/app.js';
+import { SkillInstallError } from '../../src/server/installer.js';
 import { scanRoots } from '../../src/server/scanner.js';
 import { UserStore } from '../../src/server/store.js';
 import { validateLiveInventory } from '../../scripts/verify-live-tags.js';
@@ -213,6 +214,95 @@ describe('skill manager API authentication', () => {
         logger.error.mock.calls,
       ]),
     ).not.toContain(TEST_TOKEN);
+  });
+});
+
+describe('skill installation API', () => {
+  it('installs one Skill and returns the freshly rescanned inventory', async () => {
+    const installed = makeSkill({
+      id: 'visual-memory-translator',
+      canonicalName: 'visual-memory-translator',
+      title: '视觉记忆转译',
+    });
+    const before = makeSnapshot();
+    const after = makeSnapshot({
+      skills: [...before.skills, installed],
+      roots: before.roots.map((root) => ({
+        ...root,
+        skillIds: [...root.skillIds, installed.id],
+      })),
+    });
+    const scan = vi
+      .fn()
+      .mockResolvedValueOnce(before)
+      .mockResolvedValueOnce(after);
+    const installSkill = vi.fn(async () => ({
+      canonicalName: installed.canonicalName,
+    }));
+    const app = createApp({
+      token: TEST_TOKEN,
+      roots: [],
+      scan,
+      store: await createTestStore(),
+      installSkill,
+    });
+
+    const response = await request(app)
+      .post('/api/skills/install')
+      .set('Host', 'localhost:43127')
+      .set('x-skill-manager-token', TEST_TOKEN)
+      .send({
+        url: 'https://github.com/TanShilongMario/visual-memory-translator-SKILL',
+      });
+
+    expect(response.status).toBe(201);
+    expect(response.body.skill).toMatchObject({
+      id: installed.id,
+      title: '视觉记忆转译',
+    });
+    expect(response.body.inventory.skills).toHaveLength(2);
+    expect(scan).toHaveBeenCalledTimes(2);
+    expect(installSkill).toHaveBeenCalledWith({
+      url: 'https://github.com/TanShilongMario/visual-memory-translator-SKILL',
+      installedCanonicalNames: ['skill-one'],
+    });
+  });
+
+  it.each([
+    [
+      'SKILL_ALREADY_INSTALLED' as const,
+      409,
+      'Skill “sample-skill” 已安装，无需重复安装。',
+    ],
+    [
+      'INVALID_GITHUB_URL' as const,
+      400,
+      '请输入有效的 GitHub Skill 地址。',
+    ],
+    [
+      'MULTIPLE_SKILLS_FOUND' as const,
+      422,
+      '仓库中包含多个 Skill，请输入具体 Skill 目录的 GitHub 地址。',
+    ],
+  ])('maps %s to a client-visible installation error', async (code, status, message) => {
+    const app = createApp({
+      token: TEST_TOKEN,
+      roots: [],
+      scan: async () => makeSnapshot(),
+      store: await createTestStore(),
+      installSkill: async () => {
+        throw new SkillInstallError(code, message);
+      },
+    });
+
+    const response = await request(app)
+      .post('/api/skills/install')
+      .set('Host', 'localhost:43127')
+      .set('x-skill-manager-token', TEST_TOKEN)
+      .send({ url: 'github.com/owner/repository' });
+
+    expect(response.status).toBe(status);
+    expect(response.body).toEqual({ error: { code, message } });
   });
 });
 
