@@ -4,10 +4,14 @@
 
 ## 安装
 
+无需 npm 账号，直接从 GitHub 安装：
+
 ```bash
-npm install -g codex-skill-manager
+npm install -g github:l1987i/skill-manager
 codex-skill-manager install
 ```
+
+发布到 npm 后也可：`npm install -g codex-skill-manager`。
 
 需要 macOS 与 Node.js ≥ 22.12。安装后访问 http://127.0.0.1:43127/ 。
 
@@ -34,3 +38,5 @@ npm test
 npm run typecheck
 npm run release   # 校验 → 构建 → 提交 → 打 tag → 推送，触发 Actions 发布 npm
 ```
+
+发布采用 npm Trusted Publishing（OIDC），无需 `NPM_TOKEN`。首次需在 npmjs.com 包设置 → Trusted publishing 绑定仓库 `l1987i/skill-manager`、工作流 `release.yml`。

@@ -3,6 +3,10 @@
   "version": "0.1.0",
   "description": "Local skill manager for Codex, WorkBuddy and other coding CLIs",
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/l1987i/skill-manager.git"
+  },
   "type": "module",
   "engines": {
     "node": ">=22.12.0"
@@ -31,7 +35,8 @@
     "test:e2e": "playwright install chromium && npm run build && playwright test",
     "check": "npm run test && npm run typecheck && npm run test:e2e",
     "release": "bash scripts/release.sh",
-    "prepublishOnly": "npm run build"
+    "prepublishOnly": "npm run build",
+    "prepare": "npm run build"
   },
   "dependencies": {
     "express": "^5.1.0",
