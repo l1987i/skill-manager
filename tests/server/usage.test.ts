@@ -157,3 +157,118 @@ describe('Codex Skill usage analyzer', () => {
     expect(result.skills[0]).toMatchObject({ count: 1 });
   });
 });
+
+const workbuddyTrace = (
+  startedAt: string,
+  calls: Array<{ name: string; base: string }>,
+): string => [
+  JSON.stringify({
+    type: 'trace_start',
+    trace: { traceId: 'trace-1', startedAt, name: 'Agent workflow' },
+  }),
+  ...calls.flatMap(({ name, base }) => [
+    JSON.stringify({
+      type: 'span_start',
+      span: { spanId: 'span-1', name: 'Skill', type: 'function', toolName: 'Skill', toolInput: '' },
+    }),
+    JSON.stringify({
+      type: 'span_end',
+      span: {
+        spanId: 'span-1',
+        name: 'Skill',
+        type: 'function',
+        toolName: 'Skill',
+        toolInput: JSON.stringify({ skill: name }),
+        toolOutput: JSON.stringify({ content: `Base directory for this skill: ${base}\n---\n` }),
+        startedAt,
+      },
+    }),
+  ]),
+].join('\n');
+
+describe('WorkBuddy Skill usage analyzer', () => {
+  it('counts a WorkBuddy Skill call through its base directory', async () => {
+    const directory = await mkdtemp(path.join(os.tmpdir(), 'usage-workbuddy-'));
+    roots.push(directory);
+    const sessions = path.join(directory, 'sessions');
+    const traces = path.join(directory, 'traces');
+    await mkdir(sessions);
+    await mkdir(traces);
+    const alphaPath = '/Users/test/.workbuddy/skills/alpha/SKILL.md';
+    await writeFile(
+      path.join(traces, 'trace_1.jsonl'),
+      workbuddyTrace('2026-08-12T00:00:00.000Z', [
+        { name: 'alpha', base: '/Users/test/.workbuddy/skills/alpha' },
+      ]),
+    );
+
+    const result = await analyzeSkillUsage({
+      sessionsDirectory: sessions,
+      workbuddyTracesDirectory: traces,
+      cachePath: path.join(directory, 'usage-cache.json'),
+      skills: [skill('alpha', alphaPath)],
+      now: new Date('2026-08-13T00:00:00.000Z'),
+    });
+
+    expect(result.status).toBe('ready');
+    if (result.status !== 'ready') return;
+    expect(result.skills).toEqual([
+      { skillId: 'alpha', count: 1, lastUsedAt: '2026-08-12T00:00:00.000Z' },
+    ]);
+  });
+
+  it('merges Codex and WorkBuddy calls sharing one skill id', async () => {
+    const directory = await mkdtemp(path.join(os.tmpdir(), 'usage-shared-'));
+    roots.push(directory);
+    const sessions = path.join(directory, 'sessions');
+    const traces = path.join(directory, 'traces');
+    await mkdir(sessions);
+    await mkdir(traces);
+    const sharedPath = '/Users/test/.codex/skills/shared/SKILL.md';
+    await writeFile(
+      path.join(sessions, 'one.jsonl'),
+      task('2026-08-10T00:00:00.000Z', [`read ${sharedPath}`]),
+    );
+    await writeFile(
+      path.join(traces, 'trace_1.jsonl'),
+      workbuddyTrace('2026-08-12T00:00:00.000Z', [
+        { name: 'shared', base: '/Users/test/.workbuddy/skills/shared' },
+      ]),
+    );
+
+    const result = await analyzeSkillUsage({
+      sessionsDirectory: sessions,
+      workbuddyTracesDirectory: traces,
+      cachePath: path.join(directory, 'usage-cache.json'),
+      skills: [skill('shared', sharedPath)],
+      now: new Date('2026-08-13T00:00:00.000Z'),
+    });
+
+    expect(result.status).toBe('ready');
+    if (result.status !== 'ready') return;
+    expect(result.skills).toEqual([
+      { skillId: 'shared', count: 2, lastUsedAt: '2026-08-12T00:00:00.000Z' },
+    ]);
+  });
+
+  it('tolerates a missing WorkBuddy traces directory', async () => {
+    const directory = await mkdtemp(path.join(os.tmpdir(), 'usage-nowb-'));
+    roots.push(directory);
+    const sessions = path.join(directory, 'sessions');
+    await mkdir(sessions);
+    const alphaPath = '/Users/test/.codex/skills/alpha/SKILL.md';
+    await writeFile(path.join(sessions, 'one.jsonl'), task('2026-08-12T00:00:00.000Z', [`read ${alphaPath}`]));
+
+    const result = await analyzeSkillUsage({
+      sessionsDirectory: sessions,
+      workbuddyTracesDirectory: path.join(directory, 'does-not-exist'),
+      cachePath: path.join(directory, 'usage-cache.json'),
+      skills: [skill('alpha', alphaPath)],
+      now: new Date('2026-08-13T00:00:00.000Z'),
+    });
+
+    expect(result.status).toBe('ready');
+    if (result.status !== 'ready') return;
+    expect(result.skills[0]).toMatchObject({ count: 1 });
+  });
+});

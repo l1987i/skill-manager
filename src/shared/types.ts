@@ -3,6 +3,7 @@ export type SourceKind =
   | 'agents'
   | 'cc-switch'
   | 'plugin'
+  | 'workbuddy'
   | 'custom';
 
 export type IsoTimestamp = string;

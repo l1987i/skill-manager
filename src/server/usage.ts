@@ -11,12 +11,15 @@ import type {
 
 const WINDOW_MS = 90 * 24 * 60 * 60 * 1_000;
 const SKILL_PATH_PATTERN = /(?:[A-Za-z]:[\\/]|\/)[^\s"'`]*?SKILL\.md/giu;
+const WORKBUDDY_SKILL_BASE_PATTERN = /Base directory for this skill:\s*(\S+)/u;
+const WORKBUDDY_TRACE_CACHE_PREFIX = 'workbuddy:';
 
 interface CachedTask {
   mtimeMs: number;
   size: number;
   timestamp: string | null;
   evidence: string[];
+  names?: string[];
   warnings: number;
 }
 
@@ -29,6 +32,7 @@ export interface AnalyzeSkillUsageOptions {
   sessionsDirectory: string;
   cachePath: string;
   skills: readonly SkillRecord[];
+  workbuddyTracesDirectory?: string;
   now?: Date;
 }
 
@@ -52,10 +56,17 @@ const errorCode = (error: unknown): unknown =>
     ? error.code
     : undefined;
 
-const listJsonl = async (root: string): Promise<string[]> => {
+const listJsonl = async (root: string, optional = false): Promise<string[]> => {
   const files: string[] = [];
   const visit = async (directory: string): Promise<void> => {
-    for (const entry of await readdir(directory, { withFileTypes: true })) {
+    let entries;
+    try {
+      entries = await readdir(directory, { withFileTypes: true });
+    } catch (error) {
+      if (optional && errorCode(error) === 'ENOENT') return;
+      throw error;
+    }
+    for (const entry of entries) {
       const target = path.join(directory, entry.name);
       if (entry.isDirectory()) await visit(target);
       else if (entry.isFile() && entry.name.endsWith('.jsonl')) files.push(target);
@@ -117,6 +128,79 @@ const parseTask = async (filePath: string): Promise<CachedTask> => {
     size: metadata.size,
     timestamp,
     evidence: [...evidence],
+    warnings,
+  };
+};
+
+const decodeEmbeddedJson = (value: unknown): string | null => {
+  if (typeof value !== 'string' || value.length === 0) return null;
+  try {
+    const parsed = JSON.parse(value) as unknown;
+    if (typeof parsed === 'string') return parsed;
+    if (typeof parsed === 'object' && parsed !== null) {
+      const content = (parsed as Record<string, unknown>).content;
+      if (typeof content === 'string') return content;
+    }
+  } catch {
+    return value;
+  }
+  return value;
+};
+
+const parseWorkbuddyTrace = async (filePath: string): Promise<CachedTask> => {
+  let timestamp: string | null = null;
+  const evidence = new Set<string>();
+  const names = new Set<string>();
+  let warnings = 0;
+  const lines = createInterface({
+    input: createReadStream(filePath, { encoding: 'utf8' }),
+    crlfDelay: Infinity,
+  });
+  for await (const line of lines) {
+    if (line.trim().length === 0) continue;
+    let record: unknown;
+    try {
+      record = JSON.parse(line) as unknown;
+    } catch {
+      warnings += 1;
+      continue;
+    }
+    if (typeof record !== 'object' || record === null) continue;
+    const root = record as Record<string, unknown>;
+    if (root.type === 'trace_start' && typeof root.trace === 'object' && root.trace !== null) {
+      timestamp =
+        parseTimestamp((root.trace as Record<string, unknown>).startedAt) ?? timestamp;
+      continue;
+    }
+    if (root.type !== 'span_end' || typeof root.span !== 'object' || root.span === null) {
+      continue;
+    }
+    const span = root.span as Record<string, unknown>;
+    if (span.toolName !== 'Skill') continue;
+    const input = decodeEmbeddedJson(span.toolInput);
+    if (input !== null) {
+      try {
+        const request = JSON.parse(input) as Record<string, unknown>;
+        if (typeof request.skill === 'string' && request.skill.trim().length > 0) {
+          names.add(normalize(request.skill));
+        }
+      } catch {
+        // The trace input may be plain text; the base directory below is authoritative.
+      }
+    }
+    const output = decodeEmbeddedJson(span.toolOutput);
+    if (output === null) continue;
+    const match = WORKBUDDY_SKILL_BASE_PATTERN.exec(output);
+    const base = match?.[1]?.replace(/[),;\]}"']+$/u, '');
+    if (base !== undefined) evidence.add(normalize(path.join(base, 'SKILL.md')));
+  }
+  const metadata = await stat(filePath);
+  return {
+    mtimeMs: metadata.mtimeMs,
+    size: metadata.size,
+    timestamp,
+    evidence: [...evidence],
+    names: [...names],
     warnings,
   };
 };
@@ -183,16 +267,32 @@ export const analyzeSkillUsage = async (
   try {
     const cache = await loadCache(options.cachePath);
     const nextTasks: Record<string, CachedTask> = {};
-    const files = await listJsonl(options.sessionsDirectory);
-    for (const filePath of files) {
-      const metadata = await stat(filePath);
-      const cached = cache.tasks[filePath];
-      nextTasks[filePath] = cached !== undefined &&
-        cached.size === metadata.size && cached.mtimeMs === metadata.mtimeMs
-        ? cached
-        : await parseTask(filePath);
+    const refresh = async (
+      root: string,
+      keyPrefix: string,
+      parse: (filePath: string) => Promise<CachedTask>,
+      optional = false,
+    ): Promise<void> => {
+      for (const filePath of await listJsonl(root, optional)) {
+        const key = `${keyPrefix}${filePath}`;
+        const metadata = await stat(filePath);
+        const cached = cache.tasks[key];
+        nextTasks[key] = cached !== undefined &&
+          cached.size === metadata.size && cached.mtimeMs === metadata.mtimeMs
+          ? cached
+          : await parse(filePath);
+      }
+    };
+    await refresh(options.sessionsDirectory, '', parseTask);
+    if (options.workbuddyTracesDirectory !== undefined) {
+      await refresh(
+        options.workbuddyTracesDirectory,
+        WORKBUDDY_TRACE_CACHE_PREFIX,
+        parseWorkbuddyTrace,
+        true,
+      );
     }
-    void saveCache(options.cachePath, { version: 1, tasks: nextTasks });
+    await saveCache(options.cachePath, { version: 1, tasks: nextTasks });
 
     const aggregates = new Map<string, SkillUsageRecord>(
       options.skills.map((skill) => [skill.id, { skillId: skill.id, count: 0, lastUsedAt: null }]),
@@ -213,6 +313,10 @@ export const analyzeSkillUsage = async (
         const alias = skillAliasFrom(evidence);
         if (alias === null) continue;
         const ids = aliases.get(alias);
+        if (ids?.size === 1) matched.add([...ids][0]!);
+      }
+      for (const name of task.names ?? []) {
+        const ids = aliases.get(name);
         if (ids?.size === 1) matched.add([...ids][0]!);
       }
       for (const skillId of matched) {

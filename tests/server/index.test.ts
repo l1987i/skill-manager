@@ -229,6 +229,68 @@ describe('server startup', () => {
     }
   });
 
+  it('uses the process WorkBuddy traces override for production usage', async () => {
+    const homeDirectory = await mkdtemp(
+      path.join(os.tmpdir(), 'skill-production-workbuddy-'),
+    );
+    const applicationSupportDirectory = path.join(homeDirectory, 'app-support');
+    const tracesDirectory = path.join(homeDirectory, 'fixture-traces');
+    const sourcePath = path.join(homeDirectory, 'skills', 'sample', 'SKILL.md');
+    await mkdir(applicationSupportDirectory, { recursive: true });
+    await mkdir(tracesDirectory, { recursive: true });
+    await writeFile(
+      path.join(tracesDirectory, 'trace_1.jsonl'),
+      [
+        JSON.stringify({
+          type: 'trace_start',
+          trace: { startedAt: '2026-08-12T00:00:00.000Z' },
+        }),
+        JSON.stringify({
+          type: 'span_end',
+          span: {
+            toolName: 'Skill',
+            toolInput: JSON.stringify({ skill: 'sample' }),
+            toolOutput: JSON.stringify({
+              content: `Base directory for this skill: ${path.dirname(sourcePath)}\n`,
+            }),
+          },
+        }),
+      ].join('\n'),
+    );
+
+    vi.stubEnv('SKILL_MANAGER_WORKBUDDY_TRACES_DIR', tracesDirectory);
+    try {
+      const dependencies = await createProductionDependencies({
+        homeDirectory,
+        applicationSupportDirectory,
+      });
+      const usage = await dependencies.usage([
+        makeSkill({
+          sources: [
+            {
+              kind: 'workbuddy',
+              root: path.dirname(path.dirname(sourcePath)),
+              path: sourcePath,
+              healthy: true,
+              warnings: [],
+            },
+          ],
+        }),
+      ]);
+
+      expect(usage.status).toBe('ready');
+      expect(usage.skills).toEqual([
+        {
+          skillId: 'skill-one',
+          count: 1,
+          lastUsedAt: '2026-08-12T00:00:00.000Z',
+        },
+      ]);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   it('binds only the fixed production host and port without logging secrets or paths', async () => {
     const directory = await mkdtemp(path.join(os.tmpdir(), 'skill-entry-'));
     const config = configFor(directory);

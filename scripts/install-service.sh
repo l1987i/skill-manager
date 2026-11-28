@@ -285,12 +285,15 @@ if [[ -f "$PLIST_PATH" ]]; then
   validate_owned_plist "$PLIST_PATH"
 fi
 
-cd "$REPOSITORY_ROOT"
-if ! npm ci; then
-  fail 'npm ci 失败；依赖未安装，服务配置未更改。'
-fi
-if ! npm run build; then
-  fail 'npm run build 失败；构建未完成，服务配置未更改。'
+# npm 发布包已包含 dist，无需重新安装依赖与构建；源码检出时才构建。
+if [[ ! -f "$SERVER_ENTRY" ]]; then
+  cd "$REPOSITORY_ROOT"
+  if ! npm ci; then
+    fail 'npm ci 失败；依赖未安装，服务配置未更改。'
+  fi
+  if ! npm run build; then
+    fail 'npm run build 失败；构建未完成，服务配置未更改。'
+  fi
 fi
 [[ -f "$SERVER_ENTRY" ]] || fail "构建产物不存在：$SERVER_ENTRY"
 

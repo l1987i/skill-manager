@@ -73,7 +73,13 @@ interface RawConfig {
 const isObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
 
-const DEFAULT_ROOT_KINDS = new Set(['codex', 'agents', 'cc-switch', 'plugin']);
+const DEFAULT_ROOT_KINDS = new Set([
+  'codex',
+  'agents',
+  'cc-switch',
+  'plugin',
+  'workbuddy',
+]);
 const STARTUP_ROOT_KINDS = new Set([...DEFAULT_ROOT_KINDS, 'custom']);
 
 const errorCode = (error: unknown): unknown =>
@@ -103,6 +109,10 @@ export const defaultRoots = (
   {
     kind: 'plugin',
     path: path.join(homeDirectory, '.codex', 'plugins', 'cache'),
+  },
+  {
+    kind: 'workbuddy',
+    path: path.join(homeDirectory, '.workbuddy', 'skills'),
   },
 ];
 

@@ -1,10 +1,23 @@
 {
   "name": "codex-skill-manager",
   "version": "0.1.0",
-  "private": true,
+  "description": "Local skill manager for Codex, WorkBuddy and other coding CLIs",
+  "license": "MIT",
   "type": "module",
   "engines": {
     "node": ">=22.12.0"
+  },
+  "bin": {
+    "codex-skill-manager": "./dist/cli.js"
+  },
+  "files": [
+    "dist",
+    "scripts",
+    "skill",
+    "README.md"
+  ],
+  "publishConfig": {
+    "access": "public"
   },
   "scripts": {
     "dev": "tsx watch src/server/index.ts",
@@ -16,7 +29,9 @@
     "typecheck": "tsc -p tsconfig.json",
     "test:watch": "vitest",
     "test:e2e": "playwright install chromium && npm run build && playwright test",
-    "check": "npm run test && npm run typecheck && npm run test:e2e"
+    "check": "npm run test && npm run typecheck && npm run test:e2e",
+    "release": "bash scripts/release.sh",
+    "prepublishOnly": "npm run build"
   },
   "dependencies": {
     "express": "^5.1.0",

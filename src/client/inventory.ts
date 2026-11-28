@@ -5,6 +5,7 @@ const SOURCE_KIND_RECORD = {
   agents: true,
   'cc-switch': true,
   plugin: true,
+  workbuddy: true,
   custom: true,
 } as const satisfies Record<SourceKind, true>;
 
@@ -13,6 +14,7 @@ const SOURCE_SEARCH_LABELS: Record<SourceKind, string> = {
   agents: 'Agents',
   'cc-switch': 'CC Switch',
   plugin: '插件 plugin',
+  workbuddy: 'WorkBuddy',
   custom: '自定义 custom',
 };
 
@@ -154,7 +156,14 @@ export const deriveInventoryCounts = (
     favorites: 0,
     untagged: 0,
     tags: tagCounts,
-    sources: { codex: 0, agents: 0, 'cc-switch': 0, plugin: 0, custom: 0 },
+    sources: {
+      codex: 0,
+      agents: 0,
+      'cc-switch': 0,
+      plugin: 0,
+      workbuddy: 0,
+      custom: 0,
+    },
     healthy: 0,
     warning: 0,
   };

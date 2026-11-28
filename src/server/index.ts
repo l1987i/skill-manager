@@ -62,6 +62,7 @@ export interface StartServerOptions {
   homeDirectory?: string;
   applicationSupportDirectory?: string;
   environment?: Readonly<Record<string, string | undefined>>;
+  workbuddyTracesDirectory?: string;
   staticClientPath?: string;
   logger?: StartupLogger;
   listen?: ListenFunction;
@@ -73,6 +74,7 @@ export interface ProductionDependencyOptions {
   homeDirectory?: string;
   applicationSupportDirectory?: string;
   environment?: Readonly<Record<string, string | undefined>>;
+  workbuddyTracesDirectory?: string;
   staticClientPath?: string;
   logger?: StartupLogger;
   scan?: AppDependencies['scan'];
@@ -95,6 +97,13 @@ const sessionsDirectoryFor = (
 ): string =>
   (environment ?? process.env).SKILL_MANAGER_SESSIONS_DIR ??
   path.join(homeDirectory ?? os.homedir(), '.codex', 'sessions');
+
+const workbuddyTracesDirectoryFor = (
+  homeDirectory: string | undefined,
+  environment: Readonly<Record<string, string | undefined>> | undefined,
+): string =>
+  (environment ?? process.env).SKILL_MANAGER_WORKBUDDY_TRACES_DIR ??
+  path.join(homeDirectory ?? os.homedir(), '.workbuddy', 'traces');
 
 export interface TokenFileOptions {
   writeToken?: (handle: FileHandle, contents: string) => Promise<void>;
@@ -137,6 +146,9 @@ const productionOptionsFor = (
   }
   if (options.logger !== undefined) productionOptions.logger = options.logger;
   if (options.scan !== undefined) productionOptions.scan = options.scan;
+  if (options.workbuddyTracesDirectory !== undefined) {
+    productionOptions.workbuddyTracesDirectory = options.workbuddyTracesDirectory;
+  }
   return productionOptions;
 };
 
@@ -297,6 +309,10 @@ export const createProductionDependencies = async (
     scan: options.scan,
     usage: (skills) => analyzeSkillUsage({
       sessionsDirectory: sessionsDirectoryFor(options.homeDirectory, options.environment),
+      workbuddyTracesDirectory: workbuddyTracesDirectoryFor(
+        options.homeDirectory,
+        options.environment,
+      ),
       cachePath: path.join(config.applicationSupportDirectory, 'usage-cache.json'),
       skills,
     }),
@@ -371,6 +387,10 @@ export const startServer = async (
     logger,
     usage: production?.usage ?? ((skills) => analyzeSkillUsage({
       sessionsDirectory: sessionsDirectoryFor(options.homeDirectory, options.environment),
+      workbuddyTracesDirectory: options.workbuddyTracesDirectory ?? workbuddyTracesDirectoryFor(
+        options.homeDirectory,
+        options.environment,
+      ),
       cachePath: path.join(config.applicationSupportDirectory, 'usage-cache.json'),
       skills,
     })),
