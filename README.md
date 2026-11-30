@@ -36,7 +36,9 @@ npm ci
 npm run build
 npm test
 npm run typecheck
-npm run release   # 校验 → 构建 → 提交 → 打 tag → 推送，触发 Actions 发布 npm
+npm run release   # 校验已同步的代码 → 打 tag → 推送，触发 Actions 发布 npm
 ```
+
+发版流程：先改代码并同步到 GitHub，在 `package.json` 升版本号后再次同步，然后执行 `npm run release`。脚本会确保工作区干净、本地与 `origin/main` 一致，基于线上代码打 `v<版本号>` tag，不会打包未同步的改动。
 
 发布采用 npm Trusted Publishing（OIDC），无需 `NPM_TOKEN`。首次需在 npmjs.com 包设置 → Trusted publishing 绑定仓库 `l1987i/skill-manager`、工作流 `release.yml`。
