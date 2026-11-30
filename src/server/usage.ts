@@ -13,6 +13,7 @@ const WINDOW_MS = 90 * 24 * 60 * 60 * 1_000;
 const SKILL_PATH_PATTERN = /(?:[A-Za-z]:[\\/]|\/)[^\s"'`]*?SKILL\.md/giu;
 const WORKBUDDY_SKILL_BASE_PATTERN = /Base directory for this skill:\s*(\S+)/u;
 const WORKBUDDY_TRACE_CACHE_PREFIX = 'workbuddy:';
+const CLAUDE_TRACE_CACHE_PREFIX = 'claude:';
 
 interface CachedTask {
   mtimeMs: number;
@@ -33,6 +34,7 @@ export interface AnalyzeSkillUsageOptions {
   cachePath: string;
   skills: readonly SkillRecord[];
   workbuddyTracesDirectory?: string;
+  claudeProjectsDirectory?: string;
   now?: Date;
 }
 
@@ -205,6 +207,56 @@ const parseWorkbuddyTrace = async (filePath: string): Promise<CachedTask> => {
   };
 };
 
+const parseClaudeTrace = async (filePath: string): Promise<CachedTask> => {
+  let timestamp: string | null = null;
+  const names = new Set<string>();
+  let warnings = 0;
+  const lines = createInterface({
+    input: createReadStream(filePath, { encoding: 'utf8' }),
+    crlfDelay: Infinity,
+  });
+  for await (const line of lines) {
+    if (line.trim().length === 0) continue;
+    let record: unknown;
+    try {
+      record = JSON.parse(line) as unknown;
+    } catch {
+      warnings += 1;
+      continue;
+    }
+    if (typeof record !== 'object' || record === null) continue;
+    const root = record as Record<string, unknown>;
+    if (root.type !== 'assistant' || typeof root.message !== 'object' || root.message === null) {
+      continue;
+    }
+    const message = root.message as Record<string, unknown>;
+    if (!Array.isArray(message.content)) continue;
+    for (const block of message.content) {
+      if (typeof block !== 'object' || block === null) continue;
+      const item = block as Record<string, unknown>;
+      if (item.type !== 'tool_use' || item.name !== 'Skill') continue;
+      const input = item.input;
+      if (typeof input !== 'object' || input === null) continue;
+      const skill = (input as Record<string, unknown>).skill;
+      if (typeof skill !== 'string' || skill.trim().length === 0) continue;
+      const value = skill.trim();
+      names.add(normalize(value));
+      const unscoped = value.split(':').at(-1);
+      if (unscoped !== undefined) names.add(normalize(unscoped));
+      timestamp = parseTimestamp(root.timestamp) ?? timestamp;
+    }
+  }
+  const metadata = await stat(filePath);
+  return {
+    mtimeMs: metadata.mtimeMs,
+    size: metadata.size,
+    timestamp,
+    evidence: [],
+    names: [...names],
+    warnings,
+  };
+};
+
 const loadCache = async (cachePath: string): Promise<UsageCache> => {
   try {
     const handle = await open(cachePath, 'r');
@@ -289,6 +341,14 @@ export const analyzeSkillUsage = async (
         options.workbuddyTracesDirectory,
         WORKBUDDY_TRACE_CACHE_PREFIX,
         parseWorkbuddyTrace,
+        true,
+      );
+    }
+    if (options.claudeProjectsDirectory !== undefined) {
+      await refresh(
+        options.claudeProjectsDirectory,
+        CLAUDE_TRACE_CACHE_PREFIX,
+        parseClaudeTrace,
         true,
       );
     }

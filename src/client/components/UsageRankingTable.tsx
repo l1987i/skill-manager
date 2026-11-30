@@ -8,6 +8,7 @@ const SOURCE_LABELS = {
   'cc-switch': 'CC Switch',
   plugin: '插件',
   workbuddy: 'WorkBuddy',
+  claude: 'Claude Code',
   custom: '自定义',
 } as const;
 

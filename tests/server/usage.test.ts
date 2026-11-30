@@ -251,6 +251,88 @@ describe('WorkBuddy Skill usage analyzer', () => {
     ]);
   });
 
+  it('counts a Claude Code Skill call through input.skill', async () => {
+    const directory = await mkdtemp(path.join(os.tmpdir(), 'usage-claude-'));
+    roots.push(directory);
+    const sessions = path.join(directory, 'sessions');
+    const projects = path.join(directory, 'claude-projects');
+    await mkdir(sessions);
+    await mkdir(projects);
+    await writeFile(
+      path.join(projects, 'session.jsonl'),
+      [
+        JSON.stringify({ type: 'user', timestamp: '2026-08-12T00:00:00.000Z', message: { role: 'user', content: 'hi' } }),
+        JSON.stringify({
+          type: 'assistant',
+          timestamp: '2026-08-12T00:00:01.000Z',
+          message: {
+            role: 'assistant',
+            content: [
+              { type: 'text', text: 'ok' },
+              { type: 'tool_use', name: 'Skill', input: { skill: 'alpha' } },
+            ],
+          },
+        }),
+      ].join('\n'),
+    );
+
+    const result = await analyzeSkillUsage({
+      sessionsDirectory: sessions,
+      claudeProjectsDirectory: projects,
+      cachePath: path.join(directory, 'usage-cache.json'),
+      skills: [skill('alpha', '/Users/test/.claude/skills/alpha/SKILL.md')],
+      now: new Date('2026-08-13T00:00:00.000Z'),
+    });
+
+    expect(result.status).toBe('ready');
+    if (result.status !== 'ready') return;
+    expect(result.skills).toEqual([
+      { skillId: 'alpha', count: 1, lastUsedAt: '2026-08-12T00:00:01.000Z' },
+    ]);
+  });
+
+  it('merges Codex, WorkBuddy and Claude calls sharing one skill id', async () => {
+    const directory = await mkdtemp(path.join(os.tmpdir(), 'usage-three-'));
+    roots.push(directory);
+    const sessions = path.join(directory, 'sessions');
+    const traces = path.join(directory, 'traces');
+    const projects = path.join(directory, 'claude-projects');
+    await mkdir(sessions);
+    await mkdir(traces);
+    await mkdir(projects);
+    const sharedPath = '/Users/test/.codex/skills/shared/SKILL.md';
+    await writeFile(path.join(sessions, 'one.jsonl'), task('2026-08-10T00:00:00.000Z', [`read ${sharedPath}`]));
+    await writeFile(
+      path.join(traces, 'trace_1.jsonl'),
+      workbuddyTrace('2026-08-11T00:00:00.000Z', [
+        { name: 'shared', base: '/Users/test/.workbuddy/skills/shared' },
+      ]),
+    );
+    await writeFile(
+      path.join(projects, 'session.jsonl'),
+      JSON.stringify({
+        type: 'assistant',
+        timestamp: '2026-08-12T00:00:00.000Z',
+        message: { role: 'assistant', content: [{ type: 'tool_use', name: 'Skill', input: { skill: 'shared' } }] },
+      }),
+    );
+
+    const result = await analyzeSkillUsage({
+      sessionsDirectory: sessions,
+      workbuddyTracesDirectory: traces,
+      claudeProjectsDirectory: projects,
+      cachePath: path.join(directory, 'usage-cache.json'),
+      skills: [skill('shared', sharedPath)],
+      now: new Date('2026-08-13T00:00:00.000Z'),
+    });
+
+    expect(result.status).toBe('ready');
+    if (result.status !== 'ready') return;
+    expect(result.skills).toEqual([
+      { skillId: 'shared', count: 3, lastUsedAt: '2026-08-12T00:00:00.000Z' },
+    ]);
+  });
+
   it('tolerates a missing WorkBuddy traces directory', async () => {
     const directory = await mkdtemp(path.join(os.tmpdir(), 'usage-nowb-'));
     roots.push(directory);

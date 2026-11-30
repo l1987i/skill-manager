@@ -945,6 +945,28 @@ describe('UserStore skill updates and one-time classification', () => {
 
     expect(data.skills['workbuddy-skill']).toBeDefined();
   });
+
+  it('accepts a SkillRecord from the claude source', async () => {
+    const dataPath = await temporaryStorePath();
+    const store = new UserStore(dataPath);
+    await store.load();
+
+    const data = await store.reconcileSeenSkills([
+      makeSkill('claude-skill', {
+        sources: [
+          {
+            kind: 'claude',
+            root: '/home/.claude/skills',
+            path: '/home/.claude/skills/claude-skill/SKILL.md',
+            healthy: true,
+            warnings: [],
+          },
+        ],
+      }),
+    ]);
+
+    expect(data.skills['claude-skill']).toBeDefined();
+  });
 });
 
 describe('UserStore persistence and lifecycle regressions', () => {

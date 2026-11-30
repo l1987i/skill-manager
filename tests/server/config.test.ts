@@ -216,6 +216,7 @@ describe('loadConfig', () => {
         kind: 'workbuddy',
         path: path.join(homeDirectory, '.workbuddy/skills'),
       },
+      { kind: 'claude', path: path.join(homeDirectory, '.claude/skills') },
     ]);
     expect(config.warnings).toEqual([]);
   });
@@ -241,6 +242,7 @@ describe('loadConfig', () => {
       'cc-switch',
       'plugin',
       'workbuddy',
+      'claude',
       'custom',
     ]);
     expect(config.roots.at(-1)).toEqual({
@@ -345,6 +347,7 @@ describe('loadConfig', () => {
       'cc-switch',
       'plugin',
       'workbuddy',
+      'claude',
     ]);
     expect(config.warnings.map((warning) => warning.code)).toEqual([
       'invalid-default-root',

@@ -4,6 +4,7 @@ export type SourceKind =
   | 'cc-switch'
   | 'plugin'
   | 'workbuddy'
+  | 'claude'
   | 'custom';
 
 export type IsoTimestamp = string;

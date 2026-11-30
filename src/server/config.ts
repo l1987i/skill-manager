@@ -79,6 +79,7 @@ const DEFAULT_ROOT_KINDS = new Set([
   'cc-switch',
   'plugin',
   'workbuddy',
+  'claude',
 ]);
 const STARTUP_ROOT_KINDS = new Set([...DEFAULT_ROOT_KINDS, 'custom']);
 
@@ -89,13 +90,21 @@ const errorCode = (error: unknown): unknown =>
 
 export const defaultApplicationSupportDirectory = (
   homeDirectory = os.homedir(),
-): string =>
-  path.join(
+  platform: NodeJS.Platform = process.platform,
+  environment: Readonly<Record<string, string | undefined>> = process.env,
+): string => {
+  if (platform === 'win32') {
+    const roaming =
+      environment.APPDATA ?? path.join(homeDirectory, 'AppData', 'Roaming');
+    return path.join(roaming, 'Codex Skill Manager');
+  }
+  return path.join(
     homeDirectory,
     'Library',
     'Application Support',
     'Codex Skill Manager',
   );
+};
 
 export const defaultRoots = (
   homeDirectory = os.homedir(),
@@ -114,6 +123,7 @@ export const defaultRoots = (
     kind: 'workbuddy',
     path: path.join(homeDirectory, '.workbuddy', 'skills'),
   },
+  { kind: 'claude', path: path.join(homeDirectory, '.claude', 'skills') },
 ];
 
 export const loadConfig = async (

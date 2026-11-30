@@ -13,7 +13,10 @@ codex-skill-manager install
 
 发布到 npm 后也可：`npm install -g codex-skill-manager`。
 
-需要 macOS 与 Node.js ≥ 22.12。安装后访问 http://127.0.0.1:43127/ 。
+支持 **macOS 与 Windows**，需要 Node.js ≥ 22.12。安装后访问 http://127.0.0.1:43127/ 。
+
+- macOS：注册 launchd 服务，登录自启
+- Windows：写入用户启动文件夹，登录自启（无需管理员权限）
 
 ## 命令
 
@@ -25,9 +28,10 @@ codex-skill-manager install
 
 ## 数据
 
-- 清单来源：`~/.codex/skills`、`~/.agents/skills`、`~/.cc-switch/skills`、`~/.workbuddy/skills`、`~/.codex/plugins/cache`
-- 调用量：`~/.codex/sessions/*.jsonl` 与 `~/.workbuddy/traces/*.jsonl` 合并统计，同名 Skill 累计到同一数值
-- 数据目录：`~/Library/Application Support/Codex Skill Manager`（所有 CLI 共享）
+- 清单来源：`~/.codex/skills`、`~/.agents/skills`、`~/.cc-switch/skills`、`~/.workbuddy/skills`、`~/.claude/skills`、`~/.codex/plugins/cache`
+- 调用量：`~/.codex/sessions/*.jsonl`、`~/.workbuddy/traces/*.jsonl`、`~/.claude/projects/**/*.jsonl` 三源合并统计，同名 Skill 累计到同一数值
+- 数据目录：macOS `~/Library/Application Support/Codex Skill Manager`；Windows `%APPDATA%\Codex Skill Manager`（所有 CLI 共享）
+- 可用环境变量覆盖会话路径：`SKILL_MANAGER_SESSIONS_DIR`、`SKILL_MANAGER_WORKBUDDY_TRACES_DIR`、`SKILL_MANAGER_CLAUDE_PROJECTS_DIR`、`SKILL_MANAGER_DATA_DIR`
 
 ## 开发
 

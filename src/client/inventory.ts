@@ -6,6 +6,7 @@ const SOURCE_KIND_RECORD = {
   'cc-switch': true,
   plugin: true,
   workbuddy: true,
+  claude: true,
   custom: true,
 } as const satisfies Record<SourceKind, true>;
 
@@ -15,6 +16,7 @@ const SOURCE_SEARCH_LABELS: Record<SourceKind, string> = {
   'cc-switch': 'CC Switch',
   plugin: '插件 plugin',
   workbuddy: 'WorkBuddy',
+  claude: 'Claude Code',
   custom: '自定义 custom',
 };
 
@@ -162,6 +164,7 @@ export const deriveInventoryCounts = (
       'cc-switch': 0,
       plugin: 0,
       workbuddy: 0,
+      claude: 0,
       custom: 0,
     },
     healthy: 0,

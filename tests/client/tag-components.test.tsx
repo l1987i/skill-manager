@@ -208,7 +208,7 @@ const counts: InventoryCounts = {
   favorites: 3,
   untagged: 2,
   tags: tagCounts,
-  sources: { codex: 2, agents: 1, 'cc-switch': 1, plugin: 2, workbuddy: 0, custom: 2 },
+  sources: { codex: 2, agents: 1, 'cc-switch': 1, plugin: 2, workbuddy: 0, claude: 0, custom: 2 },
   healthy: 6,
   warning: 2,
 };

@@ -15,14 +15,16 @@ const healthUrl = `http://127.0.0.1:${port}/api/health`;
 const usage = `codex-skill-manager — 本地 Skill 管理器
 
 用法:
-  codex-skill-manager install              安装/启动本地服务（macOS launchd）
+  codex-skill-manager install              安装/启动本地服务（macOS launchd / Windows 启动项）
   codex-skill-manager uninstall [--purge-data]  卸载服务（--purge-data 同时删除数据）
   codex-skill-manager status               查看服务状态与访问地址
   codex-skill-manager upgrade              升级到最新版并重启服务
   codex-skill-manager skill                将 Skill 入口安装到各 CLI 的 skills 目录
   codex-skill-manager help                 显示本帮助
 
-所有 CLI 共享同一份数据目录：~/Library/Application Support/Codex Skill Manager
+所有 CLI 共享同一份数据目录：
+  macOS   ~/Library/Application Support/Codex Skill Manager
+  Windows %APPDATA%\\Codex Skill Manager
 `;
 
 const fail = (message: string): never => {
@@ -30,10 +32,18 @@ const fail = (message: string): never => {
   process.exit(1);
 };
 
-const runScript = (name: string, args: string[] = []): void => {
-  const script = path.join(scriptsDirectory, name);
+const runScript = (baseName: string, args: string[] = []): void => {
+  const windows = process.platform === 'win32';
+  const script = path.join(
+    scriptsDirectory,
+    windows ? `${baseName}.ps1` : `${baseName}.sh`,
+  );
   if (!existsSync(script)) fail(`找不到脚本：${script}`);
-  const result = spawnSync('/bin/bash', [script, ...args], {
+  const command = windows ? 'powershell.exe' : '/bin/bash';
+  const commandArgs = windows
+    ? ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', script, ...args]
+    : [script, ...args];
+  const result = spawnSync(command, commandArgs, {
     stdio: 'inherit',
     env: process.env,
   });
@@ -57,6 +67,7 @@ const installSkill = (): void => {
     path.join(home, '.agents', 'skills'),
     path.join(home, '.cc-switch', 'skills'),
     path.join(home, '.workbuddy', 'skills'),
+    path.join(home, '.claude', 'skills'),
   ];
   const name = 'codex-skill-manager';
   for (const roots of targets) {
@@ -90,17 +101,17 @@ const [command = 'help', ...args] = process.argv.slice(2);
 
 switch (command) {
   case 'install':
-    runScript('install-service.sh');
+    runScript('install-service');
     break;
   case 'uninstall':
-    runScript('uninstall-service.sh', args);
+    runScript('uninstall-service', args);
     break;
   case 'status':
     await status();
     break;
   case 'upgrade':
     runNpm(['install', '-g', 'codex-skill-manager@latest']);
-    runScript('install-service.sh');
+    runScript('install-service');
     break;
   case 'skill':
     installSkill();

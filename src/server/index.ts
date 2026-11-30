@@ -63,6 +63,7 @@ export interface StartServerOptions {
   applicationSupportDirectory?: string;
   environment?: Readonly<Record<string, string | undefined>>;
   workbuddyTracesDirectory?: string;
+  claudeProjectsDirectory?: string;
   staticClientPath?: string;
   logger?: StartupLogger;
   listen?: ListenFunction;
@@ -75,6 +76,7 @@ export interface ProductionDependencyOptions {
   applicationSupportDirectory?: string;
   environment?: Readonly<Record<string, string | undefined>>;
   workbuddyTracesDirectory?: string;
+  claudeProjectsDirectory?: string;
   staticClientPath?: string;
   logger?: StartupLogger;
   scan?: AppDependencies['scan'];
@@ -104,6 +106,13 @@ const workbuddyTracesDirectoryFor = (
 ): string =>
   (environment ?? process.env).SKILL_MANAGER_WORKBUDDY_TRACES_DIR ??
   path.join(homeDirectory ?? os.homedir(), '.workbuddy', 'traces');
+
+const claudeProjectsDirectoryFor = (
+  homeDirectory: string | undefined,
+  environment: Readonly<Record<string, string | undefined>> | undefined,
+): string =>
+  (environment ?? process.env).SKILL_MANAGER_CLAUDE_PROJECTS_DIR ??
+  path.join(homeDirectory ?? os.homedir(), '.claude', 'projects');
 
 export interface TokenFileOptions {
   writeToken?: (handle: FileHandle, contents: string) => Promise<void>;
@@ -149,6 +158,9 @@ const productionOptionsFor = (
   if (options.workbuddyTracesDirectory !== undefined) {
     productionOptions.workbuddyTracesDirectory = options.workbuddyTracesDirectory;
   }
+  if (options.claudeProjectsDirectory !== undefined) {
+    productionOptions.claudeProjectsDirectory = options.claudeProjectsDirectory;
+  }
   return productionOptions;
 };
 
@@ -171,7 +183,9 @@ const readPersistedToken = async (
   try {
     handle = await open(
       tokenPath,
-      fsConstants.O_RDONLY | fsConstants.O_NOFOLLOW,
+      process.platform === 'win32'
+        ? fsConstants.O_RDONLY
+        : fsConstants.O_RDONLY | fsConstants.O_NOFOLLOW,
     );
   } catch (error) {
     if (errorCode(error) === 'ENOENT') return undefined;
@@ -190,12 +204,19 @@ const readPersistedToken = async (
   }
 };
 
+const unsupportedDirectorySync = (error: unknown): boolean =>
+  ['EINVAL', 'ENOTSUP', 'EPERM', 'EISDIR'].includes(String(errorCode(error)));
+
 const syncDirectory = async (directory: string): Promise<void> => {
-  const handle = await open(directory, 'r');
+  let handle: FileHandle | undefined;
   try {
+    handle = await open(directory, 'r');
     await handle.sync();
+  } catch (error) {
+    // Windows cannot fsync a directory handle; durability is best-effort there.
+    if (!unsupportedDirectorySync(error)) throw error;
   } finally {
-    await handle.close();
+    if (handle !== undefined) await handle.close().catch(() => undefined);
   }
 };
 
@@ -313,6 +334,10 @@ export const createProductionDependencies = async (
         options.homeDirectory,
         options.environment,
       ),
+      claudeProjectsDirectory: claudeProjectsDirectoryFor(
+        options.homeDirectory,
+        options.environment,
+      ),
       cachePath: path.join(config.applicationSupportDirectory, 'usage-cache.json'),
       skills,
     }),
@@ -388,6 +413,10 @@ export const startServer = async (
     usage: production?.usage ?? ((skills) => analyzeSkillUsage({
       sessionsDirectory: sessionsDirectoryFor(options.homeDirectory, options.environment),
       workbuddyTracesDirectory: options.workbuddyTracesDirectory ?? workbuddyTracesDirectoryFor(
+        options.homeDirectory,
+        options.environment,
+      ),
+      claudeProjectsDirectory: options.claudeProjectsDirectory ?? claudeProjectsDirectoryFor(
         options.homeDirectory,
         options.environment,
       ),
