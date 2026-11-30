@@ -765,6 +765,7 @@ const SOURCE_KINDS: ReadonlySet<string> = new Set([
   'agents',
   'cc-switch',
   'plugin',
+  'workbuddy',
   'custom',
 ]);
 

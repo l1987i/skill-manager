@@ -923,6 +923,28 @@ describe('UserStore skill updates and one-time classification', () => {
       tagsInitialized: true,
     });
   });
+
+  it('accepts a SkillRecord from the workbuddy source', async () => {
+    const dataPath = await temporaryStorePath();
+    const store = new UserStore(dataPath);
+    await store.load();
+
+    const data = await store.reconcileSeenSkills([
+      makeSkill('workbuddy-skill', {
+        sources: [
+          {
+            kind: 'workbuddy',
+            root: '/home/.workbuddy/skills',
+            path: '/home/.workbuddy/skills/workbuddy-skill/SKILL.md',
+            healthy: true,
+            warnings: [],
+          },
+        ],
+      }),
+    ]);
+
+    expect(data.skills['workbuddy-skill']).toBeDefined();
+  });
 });
 
 describe('UserStore persistence and lifecycle regressions', () => {
