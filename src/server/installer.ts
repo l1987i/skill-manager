@@ -1,6 +1,9 @@
 import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import {
+  createWriteStream,
+} from 'node:fs';
+import {
   cp,
   lstat,
   mkdir,
@@ -16,6 +19,9 @@ import {
 } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { Readable } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
+import type { ReadableStream as NodeReadableStream } from 'node:stream/web';
 
 import { isMap, parse, parseDocument } from 'yaml';
 
@@ -201,14 +207,62 @@ const runFile = (
     child.stdin?.end();
   });
 
-const cloneGitHubRepository = async (
+const archiveUrlsFor = (location: GitHubSkillLocation): string[] => {
+  const owner = encodeURIComponent(location.owner);
+  const repository = encodeURIComponent(location.repository);
+  const base = `https://codeload.github.com/${owner}/${repository}/tar.gz`;
+  if (location.ref !== undefined) {
+    const ref = encodeURIComponent(location.ref);
+    return [
+      `${base}/refs/heads/${ref}`,
+      `${base}/refs/tags/${ref}`,
+      `${base}/${ref}`,
+    ];
+  }
+  return [`${base}/refs/heads/main`, `${base}/refs/heads/master`];
+};
+
+const downloadGitHubRepository = async (
   location: GitHubSkillLocation,
   destination: string,
 ): Promise<void> => {
-  const args = ['clone', '--depth', '1', '--single-branch'];
-  if (location.ref !== undefined) args.push('--branch', location.ref);
-  args.push('--', location.cloneUrl, destination);
-  await runFile('/usr/bin/git', args);
+  const parent = path.dirname(destination);
+  const archivePath = path.join(parent, `${randomUUID()}.tar.gz`);
+  const extractDirectory = path.join(parent, `${randomUUID()}-extract`);
+  let lastError: unknown = new Error('GitHub 归档下载失败');
+  try {
+    for (const url of archiveUrlsFor(location)) {
+      try {
+        const response = await fetch(url, {
+          signal: AbortSignal.timeout(60_000),
+        });
+        if (!response.ok || response.body === null) {
+          throw new Error(`HTTP ${response.status}`);
+        }
+        await mkdir(parent, { recursive: true });
+        await pipeline(
+          Readable.fromWeb(response.body as unknown as NodeReadableStream),
+          createWriteStream(archivePath),
+        );
+        await mkdir(extractDirectory, { recursive: true });
+        await runFile('tar', ['-xzf', archivePath, '-C', extractDirectory]);
+        const entries = await readdir(extractDirectory);
+        if (entries.length !== 1) {
+          throw new Error('GitHub 归档结构异常');
+        }
+        await rename(path.join(extractDirectory, entries[0]!), destination);
+        return;
+      } catch (error) {
+        lastError = error;
+        await rm(archivePath, { force: true });
+        await rm(extractDirectory, { recursive: true, force: true });
+      }
+    }
+    throw lastError;
+  } finally {
+    await rm(archivePath, { force: true });
+    await rm(extractDirectory, { recursive: true, force: true });
+  }
 };
 
 const isWithin = (root: string, candidate: string): boolean =>
@@ -596,7 +650,7 @@ export const installSkillFromGitHub = async (
   const codexRoot = path.join(homeDirectory, '.codex', 'skills');
   const checkoutParent = await mkdtemp(path.join(os.tmpdir(), 'skill-install-'));
   const checkout = path.join(checkoutParent, 'repository');
-  const cloneRepository = options.cloneRepository ?? cloneGitHubRepository;
+  const cloneRepository = options.cloneRepository ?? downloadGitHubRepository;
   const localizeMetadata =
     options.localizeMetadata ??
     ((skill) =>
