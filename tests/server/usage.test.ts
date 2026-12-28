@@ -46,7 +46,7 @@ afterEach(async () => {
 });
 
 describe('Codex Skill usage analyzer', () => {
-  it('counts direct Skill instruction loads once per task and ignores ordinary text', async () => {
+  it('counts every direct Skill instruction load and ignores ordinary text', async () => {
     const directory = await mkdtemp(path.join(os.tmpdir(), 'usage-test-'));
     roots.push(directory);
     const sessions = path.join(directory, 'sessions');
@@ -73,7 +73,7 @@ describe('Codex Skill usage analyzer', () => {
     expect(result.status).toBe('ready');
     if (result.status !== 'ready') return;
     expect(result.skills).toEqual([
-      { skillId: 'alpha', count: 1, lastUsedAt: '2026-08-12T00:00:00.000Z' },
+      { skillId: 'alpha', count: 2, lastUsedAt: '2026-08-12T00:00:00.000Z' },
       { skillId: 'beta', count: 0, lastUsedAt: null },
     ]);
   });
@@ -143,7 +143,7 @@ describe('Codex Skill usage analyzer', () => {
     await mkdir(sessions);
     const alphaPath = '/Users/test/.codex/skills/alpha/SKILL.md';
     await writeFile(path.join(sessions, 'one.jsonl'), task('2026-08-12T00:00:00.000Z', [`read ${alphaPath}`]));
-    await writeFile(cachePath, '{"version":1,"tasks":null}');
+    await writeFile(cachePath, '{"version":2,"tasks":null}');
 
     const result = await analyzeSkillUsage({
       sessionsDirectory: sessions,
@@ -155,6 +155,46 @@ describe('Codex Skill usage analyzer', () => {
     expect(result.status).toBe('ready');
     if (result.status !== 'ready') return;
     expect(result.skills[0]).toMatchObject({ count: 1 });
+  });
+
+  it('applies the 90-day window to each call timestamp rather than the session start', async () => {
+    const directory = await mkdtemp(path.join(os.tmpdir(), 'usage-window-'));
+    roots.push(directory);
+    const sessions = path.join(directory, 'sessions');
+    await mkdir(sessions);
+    const alphaPath = '/Users/test/.codex/skills/alpha/SKILL.md';
+    await writeFile(path.join(sessions, 'one.jsonl'), [
+      JSON.stringify({
+        timestamp: '2026-05-01T00:00:00.000Z',
+        type: 'session_meta',
+        payload: { id: 'task', timestamp: '2026-05-01T00:00:00.000Z' },
+      }),
+      JSON.stringify({
+        timestamp: '2026-05-01T00:00:00.000Z',
+        type: 'response_item',
+        payload: { type: 'custom_tool_call', name: 'exec', input: `read ${alphaPath}` },
+      }),
+      JSON.stringify({
+        timestamp: '2026-08-12T00:00:00.000Z',
+        type: 'response_item',
+        payload: { type: 'custom_tool_call', name: 'exec', input: `read ${alphaPath}` },
+      }),
+    ].join('\n'));
+
+    const result = await analyzeSkillUsage({
+      sessionsDirectory: sessions,
+      cachePath: path.join(directory, 'usage-cache.json'),
+      skills: [skill('alpha', alphaPath)],
+      now: new Date('2026-08-13T00:00:00.000Z'),
+    });
+
+    expect(result.status).toBe('ready');
+    if (result.status !== 'ready') return;
+    expect(result.skills[0]).toEqual({
+      skillId: 'alpha',
+      count: 1,
+      lastUsedAt: '2026-08-12T00:00:00.000Z',
+    });
   });
 });
 
@@ -214,6 +254,47 @@ describe('WorkBuddy Skill usage analyzer', () => {
     if (result.status !== 'ready') return;
     expect(result.skills).toEqual([
       { skillId: 'alpha', count: 1, lastUsedAt: '2026-08-12T00:00:00.000Z' },
+    ]);
+  });
+
+  it('counts repeated Skill calls inside one WorkBuddy trace', async () => {
+    const directory = await mkdtemp(path.join(os.tmpdir(), 'usage-wb-repeat-'));
+    roots.push(directory);
+    const sessions = path.join(directory, 'sessions');
+    const traces = path.join(directory, 'traces');
+    await mkdir(sessions);
+    await mkdir(traces);
+    const alphaPath = '/Users/test/.workbuddy/skills/alpha/SKILL.md';
+    await writeFile(
+      path.join(traces, 'trace_1.jsonl'),
+      [
+        JSON.stringify({ type: 'trace_start', trace: { traceId: 'trace-1', startedAt: '2026-08-12T00:00:00.000Z' } }),
+        ...['2026-08-12T00:01:00.000Z', '2026-08-12T00:02:00.000Z'].map((startedAt) =>
+          JSON.stringify({
+            type: 'span_end',
+            span: {
+              toolName: 'Skill',
+              toolInput: JSON.stringify({ skill: 'alpha' }),
+              toolOutput: JSON.stringify({ content: 'Base directory for this skill: /Users/test/.workbuddy/skills/alpha\n' }),
+              startedAt,
+            },
+          }),
+        ),
+      ].join('\n'),
+    );
+
+    const result = await analyzeSkillUsage({
+      sessionsDirectory: sessions,
+      workbuddyTracesDirectory: traces,
+      cachePath: path.join(directory, 'usage-cache.json'),
+      skills: [skill('alpha', alphaPath)],
+      now: new Date('2026-08-13T00:00:00.000Z'),
+    });
+
+    expect(result.status).toBe('ready');
+    if (result.status !== 'ready') return;
+    expect(result.skills).toEqual([
+      { skillId: 'alpha', count: 2, lastUsedAt: '2026-08-12T00:02:00.000Z' },
     ]);
   });
 

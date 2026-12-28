@@ -15,17 +15,21 @@ const WORKBUDDY_SKILL_BASE_PATTERN = /Base directory for this skill:\s*(\S+)/u;
 const WORKBUDDY_TRACE_CACHE_PREFIX = 'workbuddy:';
 const CLAUDE_TRACE_CACHE_PREFIX = 'claude:';
 
+interface UsageEvent {
+  timestamp: string | null;
+  evidence: string[];
+  names: string[];
+}
+
 interface CachedTask {
   mtimeMs: number;
   size: number;
-  timestamp: string | null;
-  evidence: string[];
-  names?: string[];
+  events: UsageEvent[];
   warnings: number;
 }
 
 interface UsageCache {
-  version: 1;
+  version: 2;
   tasks: Record<string, CachedTask>;
 }
 
@@ -93,8 +97,8 @@ const toolInput = (payload: Record<string, unknown>): string | null => {
 };
 
 const parseTask = async (filePath: string): Promise<CachedTask> => {
-  let timestamp: string | null = null;
-  const evidence = new Set<string>();
+  let fileTimestamp: string | null = null;
+  const events: UsageEvent[] = [];
   let warnings = 0;
   const lines = createInterface({
     input: createReadStream(filePath, { encoding: 'utf8' }),
@@ -113,23 +117,30 @@ const parseTask = async (filePath: string): Promise<CachedTask> => {
     const root = record as Record<string, unknown>;
     if (root.type === 'session_meta' && typeof root.payload === 'object' && root.payload !== null) {
       const payload = root.payload as Record<string, unknown>;
-      timestamp = parseTimestamp(payload.timestamp) ?? parseTimestamp(root.timestamp) ?? timestamp;
+      fileTimestamp =
+        parseTimestamp(payload.timestamp) ?? parseTimestamp(root.timestamp) ?? fileTimestamp;
       continue;
     }
     if (root.type !== 'response_item' || typeof root.payload !== 'object' || root.payload === null) continue;
     const input = toolInput(root.payload as Record<string, unknown>);
     if (input === null) continue;
+    const evidence = new Set<string>();
     for (const match of input.matchAll(SKILL_PATH_PATTERN)) {
       const value = match[0]?.replace(/[),;\]}]+$/u, '');
       if (value !== undefined) evidence.add(normalize(value));
     }
+    if (evidence.size === 0) continue;
+    events.push({
+      timestamp: parseTimestamp(root.timestamp) ?? fileTimestamp,
+      evidence: [...evidence],
+      names: [],
+    });
   }
   const metadata = await stat(filePath);
   return {
     mtimeMs: metadata.mtimeMs,
     size: metadata.size,
-    timestamp,
-    evidence: [...evidence],
+    events,
     warnings,
   };
 };
@@ -150,9 +161,8 @@ const decodeEmbeddedJson = (value: unknown): string | null => {
 };
 
 const parseWorkbuddyTrace = async (filePath: string): Promise<CachedTask> => {
-  let timestamp: string | null = null;
-  const evidence = new Set<string>();
-  const names = new Set<string>();
+  let fileTimestamp: string | null = null;
+  const events: UsageEvent[] = [];
   let warnings = 0;
   const lines = createInterface({
     input: createReadStream(filePath, { encoding: 'utf8' }),
@@ -170,8 +180,8 @@ const parseWorkbuddyTrace = async (filePath: string): Promise<CachedTask> => {
     if (typeof record !== 'object' || record === null) continue;
     const root = record as Record<string, unknown>;
     if (root.type === 'trace_start' && typeof root.trace === 'object' && root.trace !== null) {
-      timestamp =
-        parseTimestamp((root.trace as Record<string, unknown>).startedAt) ?? timestamp;
+      fileTimestamp =
+        parseTimestamp((root.trace as Record<string, unknown>).startedAt) ?? fileTimestamp;
       continue;
     }
     if (root.type !== 'span_end' || typeof root.span !== 'object' || root.span === null) {
@@ -179,6 +189,8 @@ const parseWorkbuddyTrace = async (filePath: string): Promise<CachedTask> => {
     }
     const span = root.span as Record<string, unknown>;
     if (span.toolName !== 'Skill') continue;
+    const evidence = new Set<string>();
+    const names = new Set<string>();
     const input = decodeEmbeddedJson(span.toolInput);
     if (input !== null) {
       try {
@@ -191,25 +203,32 @@ const parseWorkbuddyTrace = async (filePath: string): Promise<CachedTask> => {
       }
     }
     const output = decodeEmbeddedJson(span.toolOutput);
-    if (output === null) continue;
-    const match = WORKBUDDY_SKILL_BASE_PATTERN.exec(output);
-    const base = match?.[1]?.replace(/[),;\]}"']+$/u, '');
-    if (base !== undefined) evidence.add(normalize(path.join(base, 'SKILL.md')));
+    if (output !== null) {
+      const match = WORKBUDDY_SKILL_BASE_PATTERN.exec(output);
+      const base = match?.[1]?.replace(/[),;\]}"']+$/u, '');
+      if (base !== undefined) evidence.add(normalize(path.join(base, 'SKILL.md')));
+    }
+    if (evidence.size === 0 && names.size === 0) continue;
+    events.push({
+      timestamp:
+        parseTimestamp(span.startedAt) ??
+        parseTimestamp(span.endedAt) ??
+        fileTimestamp,
+      evidence: [...evidence],
+      names: [...names],
+    });
   }
   const metadata = await stat(filePath);
   return {
     mtimeMs: metadata.mtimeMs,
     size: metadata.size,
-    timestamp,
-    evidence: [...evidence],
-    names: [...names],
+    events,
     warnings,
   };
 };
 
 const parseClaudeTrace = async (filePath: string): Promise<CachedTask> => {
-  let timestamp: string | null = null;
-  const names = new Set<string>();
+  const events: UsageEvent[] = [];
   let warnings = 0;
   const lines = createInterface({
     input: createReadStream(filePath, { encoding: 'utf8' }),
@@ -240,19 +259,21 @@ const parseClaudeTrace = async (filePath: string): Promise<CachedTask> => {
       const skill = (input as Record<string, unknown>).skill;
       if (typeof skill !== 'string' || skill.trim().length === 0) continue;
       const value = skill.trim();
-      names.add(normalize(value));
+      const names = [normalize(value)];
       const unscoped = value.split(':').at(-1);
-      if (unscoped !== undefined) names.add(normalize(unscoped));
-      timestamp = parseTimestamp(root.timestamp) ?? timestamp;
+      if (unscoped !== undefined) names.push(normalize(unscoped));
+      events.push({
+        timestamp: parseTimestamp(root.timestamp),
+        evidence: [],
+        names,
+      });
     }
   }
   const metadata = await stat(filePath);
   return {
     mtimeMs: metadata.mtimeMs,
     size: metadata.size,
-    timestamp,
-    evidence: [],
-    names: [...names],
+    events,
     warnings,
   };
 };
@@ -265,7 +286,7 @@ const loadCache = async (cachePath: string): Promise<UsageCache> => {
       if (
         typeof value === 'object' &&
         value !== null &&
-        (value as { version?: unknown }).version === 1 &&
+        (value as { version?: unknown }).version === 2 &&
         typeof (value as { tasks?: unknown }).tasks === 'object' &&
         (value as { tasks?: unknown }).tasks !== null &&
         !Array.isArray((value as { tasks?: unknown }).tasks)
@@ -276,9 +297,9 @@ const loadCache = async (cachePath: string): Promise<UsageCache> => {
       await handle.close();
     }
   } catch (error) {
-    if (errorCode(error) !== 'ENOENT') return { version: 1, tasks: {} };
+    if (errorCode(error) !== 'ENOENT') return { version: 2, tasks: {} };
   }
-  return { version: 1, tasks: {} };
+  return { version: 2, tasks: {} };
 };
 
 const saveCache = async (cachePath: string, cache: UsageCache): Promise<void> => {
@@ -352,39 +373,42 @@ export const analyzeSkillUsage = async (
         true,
       );
     }
-    await saveCache(options.cachePath, { version: 1, tasks: nextTasks });
+    await saveCache(options.cachePath, { version: 2, tasks: nextTasks });
 
     const aggregates = new Map<string, SkillUsageRecord>(
       options.skills.map((skill) => [skill.id, { skillId: skill.id, count: 0, lastUsedAt: null }]),
     );
     let malformedLines = 0;
+    const windowStart = Date.parse(windowStartedAt);
     for (const task of Object.values(nextTasks)) {
       malformedLines += task.warnings;
-      if (task.timestamp === null) continue;
-      const time = Date.parse(task.timestamp);
-      if (time < Date.parse(windowStartedAt) || time > now.getTime()) continue;
-      const matched = new Set<string>();
-      for (const evidence of task.evidence) {
-        const exact = exactPaths.get(evidence);
-        if (exact !== undefined) {
-          matched.add(exact);
-          continue;
+      for (const event of task.events) {
+        if (event.timestamp === null) continue;
+        const time = Date.parse(event.timestamp);
+        if (time < windowStart || time > now.getTime()) continue;
+        const matched = new Set<string>();
+        for (const evidence of event.evidence) {
+          const exact = exactPaths.get(evidence);
+          if (exact !== undefined) {
+            matched.add(exact);
+            continue;
+          }
+          const alias = skillAliasFrom(evidence);
+          if (alias === null) continue;
+          const ids = aliases.get(alias);
+          if (ids?.size === 1) matched.add([...ids][0]!);
         }
-        const alias = skillAliasFrom(evidence);
-        if (alias === null) continue;
-        const ids = aliases.get(alias);
-        if (ids?.size === 1) matched.add([...ids][0]!);
-      }
-      for (const name of task.names ?? []) {
-        const ids = aliases.get(name);
-        if (ids?.size === 1) matched.add([...ids][0]!);
-      }
-      for (const skillId of matched) {
-        const aggregate = aggregates.get(skillId);
-        if (aggregate === undefined) continue;
-        aggregate.count += 1;
-        if (aggregate.lastUsedAt === null || task.timestamp > aggregate.lastUsedAt) {
-          aggregate.lastUsedAt = task.timestamp;
+        for (const name of event.names) {
+          const ids = aliases.get(name);
+          if (ids?.size === 1) matched.add([...ids][0]!);
+        }
+        for (const skillId of matched) {
+          const aggregate = aggregates.get(skillId);
+          if (aggregate === undefined) continue;
+          aggregate.count += 1;
+          if (aggregate.lastUsedAt === null || event.timestamp > aggregate.lastUsedAt) {
+            aggregate.lastUsedAt = event.timestamp;
+          }
         }
       }
     }
